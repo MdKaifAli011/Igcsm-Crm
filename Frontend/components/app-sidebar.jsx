@@ -30,7 +30,7 @@ const user = {
 
 export function AppSidebar() {
   return (
-    <Sidebar collapsible="icon" variant="inset">
+    <Sidebar collapsible="icon" variant="sidebar" className="crm-sidebar">
       <SidebarHeader className="border-b border-sidebar-border px-4 py-4">
         <Link href="/dashboard" className="sidebar-brand" aria-label="IGCSM Foundation dashboard">
           <Image

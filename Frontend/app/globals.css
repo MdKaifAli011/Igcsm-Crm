@@ -117,6 +117,14 @@
 
 * { box-sizing: border-box; }
 html, body { min-height: 100%; margin: 0; }
+html { scrollbar-color: #aabbb7 transparent; scrollbar-width: thin; }
+.dark { scrollbar-color: #52636a transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 999px; background: #aabbb7; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: #78908a; background-clip: content-box; }
+html.dark::-webkit-scrollbar-thumb, .dark *::-webkit-scrollbar-thumb { background: #52636a; background-clip: content-box; }
+html.dark::-webkit-scrollbar-thumb:hover, .dark *::-webkit-scrollbar-thumb:hover { background: #71868d; background-clip: content-box; }
 body {
   background: var(--background);
   color: var(--foreground);
@@ -208,11 +216,13 @@ button, input { font: inherit; }
 
 /* shadcn sidebar-07 CRM shell */
 .dashboard-inset { min-width: 0; background: var(--background); }
+.crm-sidebar { border-right: 0 !important; }
 .sidebar-brand { display: flex; width: 100%; height: 54px; align-items: center; justify-content: center; overflow: hidden; }
 .sidebar-brand-image { display: block; width: 178px; height: 52px; object-fit: contain; }
+.dark .sidebar-brand-image { filter: brightness(0) invert(1); }
 .sidebar-user-trigger { min-width: 0; }
-.dashboard-topbar { position: sticky; z-index: 20; top: 0; display: flex; min-height: 64px; align-items: center; justify-content: space-between; gap: 20px; border-bottom: 1px solid var(--border); background: rgb(255 255 255 / 92%); padding: 0 clamp(18px, 3vw, 38px); backdrop-filter: blur(14px); }
-.dark .dashboard-topbar { background: rgb(31 44 52 / 92%); }
+.dashboard-topbar { position: sticky; z-index: 20; top: 0; display: flex; min-height: 64px; align-items: center; justify-content: space-between; gap: 20px; background: color-mix(in srgb, var(--card) 94%, var(--background)); padding: 0 clamp(18px, 3vw, 38px); box-shadow: 0 8px 22px -18px rgb(17 27 33 / 38%); backdrop-filter: blur(14px); }
+.dark .dashboard-topbar { box-shadow: 0 8px 22px -16px rgb(0 0 0 / 72%); }
 .dashboard-topbar-left, .dashboard-topbar-actions { display: flex; min-width: 0; align-items: center; gap: 14px; }
 .dashboard-sidebar-trigger { width: 34px; height: 34px; border-radius: 10px; }
 .topbar-divider { width: 1px; height: 22px; background: var(--border); }
