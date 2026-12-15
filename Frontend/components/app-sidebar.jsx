@@ -1,0 +1,57 @@
+"use client";
+
+import Image from "next/image";
+import Link from "next/link";
+import { LayoutDashboard } from "lucide-react";
+import { NavMain } from "@/components/nav-main";
+import { NavUser } from "@/components/nav-user";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarHeader,
+  SidebarRail,
+} from "@/components/ui/sidebar";
+
+const navigation = [
+  {
+    title: "Overview",
+    url: "/dashboard",
+    icon: <LayoutDashboard size={18} />,
+    isActive: true,
+  },
+];
+
+const user = {
+  name: "Admin",
+  email: "Workspace owner",
+  avatar: "",
+};
+
+export function AppSidebar() {
+  return (
+    <Sidebar collapsible="icon" variant="inset">
+      <SidebarHeader className="border-b border-sidebar-border px-4 py-4">
+        <Link href="/dashboard" className="sidebar-brand" aria-label="IGCSM Foundation dashboard">
+          <Image
+            src="/images/igcsm-foundation-logo.png"
+            alt="IGCSM Foundation"
+            width={1541}
+            height={1020}
+            className="sidebar-brand-image"
+          />
+        </Link>
+      </SidebarHeader>
+
+      <SidebarContent>
+        <NavMain items={navigation} />
+      </SidebarContent>
+
+      <SidebarFooter className="p-3">
+        <NavUser user={user} />
+      </SidebarFooter>
+
+      <SidebarRail />
+    </Sidebar>
+  );
+}
