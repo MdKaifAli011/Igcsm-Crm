@@ -19,7 +19,7 @@ export function LoginForm() {
     const formData = new FormData(event.currentTarget);
 
     try {
-      const apiBase = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api/v1").replace(/\/$/, "");
+      const apiBase = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4001/api/v1").replace(/\/$/, "");
       const response = await fetch(`${apiBase}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

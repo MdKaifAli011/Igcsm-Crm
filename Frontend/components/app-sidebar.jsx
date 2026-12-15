@@ -40,13 +40,15 @@ export function AppSidebar() {
     <Sidebar collapsible="icon" variant="sidebar" className="crm-sidebar">
       <SidebarHeader className="border-b border-sidebar-border px-4 py-4">
         <Link href="/dashboard" className="sidebar-brand" aria-label="IGCSM Foundation dashboard">
-          <Image
-            src="/images/igcsm-foundation-logo.png"
-            alt="IGCSM Foundation"
-            width={1541}
-            height={1020}
-            className="sidebar-brand-image"
-          />
+          <span className="sidebar-brand-surface">
+            <Image
+              src="/images/igcsm-foundation-logo.png"
+              alt="IGCSM Foundation"
+              width={1541}
+              height={1020}
+              className="sidebar-brand-image"
+            />
+          </span>
         </Link>
       </SidebarHeader>
 

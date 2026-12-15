@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect } from "react";
+import { Fragment, useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { Bell, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { getDigitalMarketingAgent } from "@/lib/digital-marketing-agents";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -23,11 +24,17 @@ import { SidebarTrigger } from "@/components/ui/sidebar";
 
 export function DashboardTopbar() {
   const pathname = usePathname();
-  const department = pathname === "/departments/digital-marketing"
-    ? "Digital Marketing"
+  const isDigitalMarketing = pathname.startsWith("/departments/digital-marketing");
+  const digitalMarketingAgent = isDigitalMarketing
+    ? getDigitalMarketingAgent(pathname.split("/")[3])
+    : null;
+  const crumbs = isDigitalMarketing
+    ? digitalMarketingAgent
+      ? ["Departments", "Digital Marketing", digitalMarketingAgent.name]
+      : ["Departments", "Digital Marketing"]
     : pathname === "/departments/hr"
-      ? "HR"
-      : null;
+      ? ["Departments", "Human Resources"]
+      : ["Workspace", "Overview"];
 
   useEffect(() => {
     function focusSearch(event) {
@@ -47,9 +54,14 @@ export function DashboardTopbar() {
         <span className="topbar-divider" aria-hidden="true" />
         <Breadcrumb>
           <BreadcrumbList>
-            <BreadcrumbItem><span>{department ? "Departments" : "Workspace"}</span></BreadcrumbItem>
-            <BreadcrumbSeparator />
-            <BreadcrumbItem><BreadcrumbPage>{department || "Overview"}</BreadcrumbPage></BreadcrumbItem>
+            {crumbs.map((crumb, index) => (
+              <Fragment key={`${crumb}-${index}`}>
+                {index > 0 && <BreadcrumbSeparator />}
+                <BreadcrumbItem>
+                  {index === crumbs.length - 1 ? <BreadcrumbPage>{crumb}</BreadcrumbPage> : <span>{crumb}</span>}
+                </BreadcrumbItem>
+              </Fragment>
+            ))}
           </BreadcrumbList>
         </Breadcrumb>
       </div>

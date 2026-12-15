@@ -23,7 +23,7 @@ export function NavMain({ groups }) {
               <SidebarMenuItem key={item.title}>
                 <SidebarMenuButton
                   render={<Link href={item.url} />}
-                  isActive={pathname === item.url}
+                  isActive={pathname === item.url || pathname.startsWith(`${item.url}/`)}
                   tooltip={item.title}
                   className="sidebar-menu-link"
                 >
