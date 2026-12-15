@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { LayoutDashboard } from "lucide-react";
+import { BriefcaseBusiness, LayoutDashboard, Megaphone } from "lucide-react";
 import { NavMain } from "@/components/nav-main";
 import { NavUser } from "@/components/nav-user";
 import {
@@ -13,12 +13,19 @@ import {
   SidebarRail,
 } from "@/components/ui/sidebar";
 
-const navigation = [
+const navigationGroups = [
   {
-    title: "Overview",
-    url: "/dashboard",
-    icon: <LayoutDashboard size={18} />,
-    isActive: true,
+    title: "Workspace",
+    items: [
+      { title: "Overview", url: "/dashboard", icon: <LayoutDashboard size={18} /> },
+    ],
+  },
+  {
+    title: "Departments",
+    items: [
+      { title: "Digital Marketing", url: "/departments/digital-marketing", icon: <Megaphone size={18} /> },
+      { title: "HR", url: "/departments/hr", icon: <BriefcaseBusiness size={18} /> },
+    ],
   },
 ];
 
@@ -44,7 +51,7 @@ export function AppSidebar() {
       </SidebarHeader>
 
       <SidebarContent>
-        <NavMain items={navigation} />
+        <NavMain groups={navigationGroups} />
       </SidebarContent>
 
       <SidebarFooter className="p-3">

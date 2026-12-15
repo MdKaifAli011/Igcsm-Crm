@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { usePathname } from "next/navigation";
 import { Bell, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,6 +22,13 @@ import {
 import { SidebarTrigger } from "@/components/ui/sidebar";
 
 export function DashboardTopbar() {
+  const pathname = usePathname();
+  const department = pathname === "/departments/digital-marketing"
+    ? "Digital Marketing"
+    : pathname === "/departments/hr"
+      ? "HR"
+      : null;
+
   useEffect(() => {
     function focusSearch(event) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
@@ -39,9 +47,9 @@ export function DashboardTopbar() {
         <span className="topbar-divider" aria-hidden="true" />
         <Breadcrumb>
           <BreadcrumbList>
-            <BreadcrumbItem><span>Workspace</span></BreadcrumbItem>
+            <BreadcrumbItem><span>{department ? "Departments" : "Workspace"}</span></BreadcrumbItem>
             <BreadcrumbSeparator />
-            <BreadcrumbItem><BreadcrumbPage>Overview</BreadcrumbPage></BreadcrumbItem>
+            <BreadcrumbItem><BreadcrumbPage>{department || "Overview"}</BreadcrumbPage></BreadcrumbItem>
           </BreadcrumbList>
         </Breadcrumb>
       </div>
