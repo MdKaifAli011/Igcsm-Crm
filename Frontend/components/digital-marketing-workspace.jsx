@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AudioLines, Bot, Mic, MicOff, MonitorUp, PhoneOff, Video, VideoOff, UsersRound } from "lucide-react";
+import { AudioLines, Bot, Mic, MicOff, MonitorUp, PhoneOff, Video, VideoOff, UsersRound, Volume2 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { digitalMarketingGroups, digitalMarketingLead } from "@/lib/digital-marketing-agents";
 
@@ -16,6 +16,91 @@ const departmentAgents = [
     groupTitle: group.title,
   }))),
 ];
+
+const voiceAgents = departmentAgents.filter((item) => ["digital-marketing-lead", "seo-website-growth", "analytics-reporting"].includes(item.slug));
+const apiBase = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4001/api/v1").replace(/\/$/, "");
+
+function VoiceRoom({ focusedAgent, onActiveAgent }) {
+  const [listening, setListening] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [transcript, setTranscript] = useState("");
+  const [reply, setReply] = useState("");
+  const [error, setError] = useState("");
+  const recognition = useRef(null);
+  const conversationId = useRef("");
+  const activeAgent = useRef(focusedAgent?.slug || "digital-marketing-lead");
+
+  useEffect(() => {
+    conversationId.current ||= globalThis.crypto?.randomUUID?.() || `crm-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    if (focusedAgent && voiceAgents.some((item) => item.slug === focusedAgent.slug)) activeAgent.current = focusedAgent.slug;
+    return () => recognition.current?.stop();
+  }, [focusedAgent]);
+
+  function routeTranscript(text) {
+    const clean = text.trim();
+    const match = voiceAgents.find((item) => clean.toLowerCase().includes(item.name.toLowerCase()));
+    const target = match?.slug || activeAgent.current;
+    const message = match ? clean.replace(new RegExp(match.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"), "").replace(/^[,\s:.-]+/, "").trim() : clean;
+    if (match) activeAgent.current = target;
+    onActiveAgent(target);
+    if (!message) {
+      setTranscript(`Listening to ${voiceAgents.find((item) => item.slug === target)?.name}. Please say your request.`);
+      return;
+    }
+    setTranscript(clean);
+    void sendMessage(target, message);
+  }
+
+  async function sendMessage(agent, message) {
+    setBusy(true); setError(""); setReply("");
+    try {
+      const token = window.sessionStorage.getItem("igcsm_access_token");
+      if (!token) throw new Error("Please sign in again to talk to your CRM agents.");
+      const response = await fetch(`${apiBase}/agents/message`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ agent, message, conversationId: conversationId.current }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error?.message || "The agent could not reply.");
+      setReply(result.data.reply);
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(result.data.reply));
+      }
+    } catch (sendError) { setError(sendError.message); }
+    finally { setBusy(false); }
+  }
+
+  function startListening() {
+    setError("");
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) { setError("Voice input needs a browser with speech recognition. Try Chrome."); return; }
+    const instance = new SpeechRecognition();
+    instance.lang = "en-IN"; instance.interimResults = true; instance.continuous = false;
+    instance.onresult = (event) => {
+      const text = Array.from(event.results).map((result) => result[0].transcript).join(" ");
+      setTranscript(text);
+      if (event.results[event.results.length - 1].isFinal) routeTranscript(text);
+    };
+    instance.onerror = (event) => { setListening(false); setError(event.error === "not-allowed" ? "Allow microphone access in your browser to use voice." : `Voice input error: ${event.error}`); };
+    instance.onend = () => setListening(false);
+    recognition.current = instance; setListening(true); instance.start();
+  }
+
+  return <section className="rounded-2xl border border-border bg-card p-5 shadow-sm" aria-label="Talk to digital marketing agents">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div><h2 className="font-semibold">Talk to your team</h2><p className="mt-1 text-sm text-muted-foreground">Say an agent’s name, then your request. Example: “SEO & Website Growth, check SGTU Search Console.”</p></div>
+      <button type="button" onClick={listening ? () => recognition.current?.stop() : startListening} disabled={busy} className={`inline-flex h-12 items-center gap-2 rounded-full px-5 font-semibold text-white transition ${listening ? "animate-pulse bg-red-600" : "bg-emerald-700 hover:bg-emerald-800"}`} aria-pressed={listening}>
+        {listening ? <MicOff size={18} /> : <Mic size={18} />}{listening ? "Stop listening" : busy ? "Agent is replying…" : "Talk to an agent"}
+      </button>
+    </div>
+    <div className="mt-4 flex flex-wrap gap-2">{voiceAgents.map((item) => <button key={item.slug} type="button" onClick={() => { activeAgent.current = item.slug; onActiveAgent(item.slug); }} className={`rounded-full border px-3 py-1.5 text-sm ${activeAgent.current === item.slug ? "border-emerald-600 bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100" : "border-border text-muted-foreground"}`}>{item.name}</button>)}</div>
+    {transcript && <p className="mt-4 rounded-xl bg-muted p-3 text-sm"><strong>You:</strong> {transcript}</p>}
+    {reply && <div className="mt-3 rounded-xl border border-emerald-600/20 bg-emerald-50/60 p-4 text-sm dark:bg-emerald-950/30"><p className="mb-1 flex items-center gap-2 font-semibold"><Volume2 size={15} /> {voiceAgents.find((item) => item.slug === activeAgent.current)?.name}</p>{reply}</div>}
+    {error && <p role="alert" className="mt-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
+  </section>;
+}
 
 function initials(name) {
   return name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
@@ -79,6 +164,7 @@ function RoomControls() {
 }
 
 export function DigitalMarketingWorkspace({ agent = null }) {
+  const [activeAgent, setActiveAgent] = useState(agent?.slug || "digital-marketing-lead");
   return (
     <main className="dashboard-main digital-room-main">
       <header className="digital-room-header">
@@ -90,6 +176,7 @@ export function DigitalMarketingWorkspace({ agent = null }) {
       </header>
 
       <section className="digital-room" aria-label="Digital Marketing agent meeting room">
+        <VoiceRoom focusedAgent={agent} onActiveAgent={setActiveAgent} />
         <div className="room-stage-heading">
           <div>
             <h2>Department team</h2>
@@ -104,7 +191,7 @@ export function DigitalMarketingWorkspace({ agent = null }) {
             {digitalMarketingGroups.map((group) => <TabsTrigger key={group.id} value={group.id}>{group.title}</TabsTrigger>)}
           </TabsList>
           <TabsContent value="all" className="room-agent-grid">
-            {departmentAgents.map((member, index) => <AgentTile key={member.slug} agent={member} index={index} selected={agent?.slug === member.slug} />)}
+            {departmentAgents.map((member, index) => <AgentTile key={member.slug} agent={member} index={index} selected={agent?.slug === member.slug || activeAgent === member.slug} />)}
           </TabsContent>
           {digitalMarketingGroups.map((group) => (
             <TabsContent key={group.id} value={group.id} className="room-agent-grid">
