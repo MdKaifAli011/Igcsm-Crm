@@ -41,7 +41,7 @@ function AgentTile({ agent, index, selected }) {
       </span>
       <span className="room-agent-info">
         <strong>{agent.name}</strong>
-        <small>{agent.groupTitle}</small>
+        <small>{agent.focus}</small>
       </span>
     </Link>
   );
@@ -83,7 +83,7 @@ export function DigitalMarketingWorkspace({ agent = null }) {
     <main className="dashboard-main digital-room-main">
       <header className="digital-room-header">
         <div>
-          <p className="digital-room-eyebrow"><span className="digital-room-eyebrow-icon"><Bot size={14} /></span> AI department room</p>
+          <p className="digital-room-eyebrow"><span className="digital-room-eyebrow-icon"><Bot size={14} /></span> Digital Marketing department</p>
           <h1>{agent ? agent.name : "Digital Marketing team"}</h1>
         </div>
         <div className="digital-room-header-count"><UsersRound size={16} /><span>{departmentAgents.length} agents</span></div>
@@ -92,10 +92,10 @@ export function DigitalMarketingWorkspace({ agent = null }) {
       <section className="digital-room" aria-label="Digital Marketing agent meeting room">
         <div className="room-stage-heading">
           <div>
-            <h2>Agent meeting room</h2>
-            <p>Department lead and specialist agents</p>
+            <h2>Department team</h2>
+            <p>{agent ? agent.description : "One department lead coordinates six focused specialists."}</p>
           </div>
-          {agent && <span className="room-focused-agent"><span /> Focused on {agent.name}</span>}
+          {agent && <span className="room-focused-agent"><span /> {agent.groupTitle}</span>}
         </div>
 
         <Tabs defaultValue="all" className="room-agent-tabs">

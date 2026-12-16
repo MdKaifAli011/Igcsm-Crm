@@ -1,61 +1,95 @@
 export const digitalMarketingGroups = [
   {
-    id: "seo-web",
-    title: "SEO & Web",
+    id: "seo-website",
+    title: "SEO & Website",
     agents: [
-      { number: "02", slug: "seo-lead", name: "SEO Lead" },
-      { number: "03", slug: "website", name: "Website" },
-      { number: "04", slug: "local-seo", name: "Local SEO" },
+      {
+        number: "02",
+        slug: "seo-website-growth",
+        name: "SEO & Website Growth",
+        description: "Owns Google Search Console insights, technical SEO, and website growth recommendations.",
+        focus: "Search performance, indexing, technical SEO, website improvements",
+      },
     ],
   },
   {
-    id: "paid-ads",
-    title: "Paid Ads",
+    id: "content-blog",
+    title: "Content & Blog",
     agents: [
-      { number: "05", slug: "campaign-lead", name: "Campaign Lead" },
-      { number: "06", slug: "google-ads", name: "Google Ads" },
-      { number: "07", slug: "meta-ads", name: "Meta Ads" },
+      {
+        number: "03",
+        slug: "content-blog",
+        name: "Content & Blog",
+        description: "Plans and drafts useful website articles informed by audience needs and SEO research.",
+        focus: "Blog ideas, briefs, drafts, titles, and meta descriptions",
+      },
     ],
   },
   {
-    id: "content",
-    title: "Content",
+    id: "social-media",
+    title: "Social Media",
     agents: [
-      { number: "08", slug: "content", name: "Content Lead" },
-      { number: "09", slug: "graphics", name: "Graphics" },
-      { number: "10", slug: "video", name: "Video" },
-      { number: "11", slug: "social-media", name: "Social Media" },
+      {
+        number: "04",
+        slug: "social-media",
+        name: "Social Media",
+        description: "Creates the organic Meta content calendar, post copy, and creative briefs.",
+        focus: "Organic Facebook and Instagram content; publishing requires approval",
+      },
     ],
   },
   {
-    id: "crm-leads",
-    title: "CRM & Leads",
+    id: "meta-ads",
+    title: "Meta Ads",
     agents: [
-      { number: "12", slug: "crm-lead", name: "CRM Lead" },
-      { number: "13", slug: "whatsapp", name: "WhatsApp" },
-      { number: "14", slug: "ai-calling", name: "AI Calling" },
-      { number: "15", slug: "email", name: "Email" },
+      {
+        number: "05",
+        slug: "meta-ads",
+        name: "Meta Ads",
+        description: "Reviews paid campaign performance and recommends changes to improve results.",
+        focus: "Campaigns, spend, reach, conversions, and cost per result",
+      },
     ],
   },
   {
-    id: "analytics",
-    title: "Analytics",
+    id: "website-leads",
+    title: "Website Leads & CRM",
     agents: [
-      { number: "16", slug: "analytics", name: "Analytics Lead" },
-      { number: "17", slug: "research", name: "Research" },
-      { number: "18", slug: "reporting", name: "Reporting" },
+      {
+        number: "06",
+        slug: "website-leads-crm",
+        name: "Website Leads & CRM",
+        description: "Organizes website inquiries in the CRM and tracks lead source and follow-up status.",
+        focus: "Lead capture, source tracking, data quality, and follow-up status",
+      },
+    ],
+  },
+  {
+    id: "analytics-reporting",
+    title: "Analytics & Reporting",
+    agents: [
+      {
+        number: "07",
+        slug: "analytics-reporting",
+        name: "Analytics & Reporting",
+        description: "Combines available channel and CRM data into clear performance reports.",
+        focus: "Website traffic, social performance, ad results, and CRM leads",
+      },
     ],
   },
 ];
 
 export const digitalMarketingLead = {
+  number: "01",
   slug: "digital-marketing-lead",
   name: "Digital Marketing Lead",
+  description: "Understands your request, assigns work to the right specialist, and brings the findings together.",
+  focus: "Coordinates the department and gives you one clear answer",
 };
 
 export function getDigitalMarketingAgent(slug) {
   if (slug === digitalMarketingLead.slug) {
-    return { ...digitalMarketingLead, groupId: "leadership", groupTitle: "Leadership" };
+    return { ...digitalMarketingLead, groupId: "leadership", groupTitle: "Department lead" };
   }
 
   for (const group of digitalMarketingGroups) {
