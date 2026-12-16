@@ -28,7 +28,8 @@ function VoiceRoom({ focusedAgent, onActiveAgent }) {
   const [error, setError] = useState("");
   const recognition = useRef(null);
   const conversationId = useRef("");
-  const activeAgent = useRef(focusedAgent?.slug || "digital-marketing-lead");
+  const initialAgent = voiceAgents.some((item) => item.slug === focusedAgent?.slug) ? focusedAgent.slug : "digital-marketing-lead";
+  const activeAgent = useRef(initialAgent);
 
   useEffect(() => {
     conversationId.current ||= globalThis.crypto?.randomUUID?.() || `crm-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -164,7 +165,7 @@ function RoomControls() {
 }
 
 export function DigitalMarketingWorkspace({ agent = null }) {
-  const [activeAgent, setActiveAgent] = useState(agent?.slug || "digital-marketing-lead");
+  const [activeAgent, setActiveAgent] = useState(voiceAgents.some((item) => item.slug === agent?.slug) ? agent.slug : "digital-marketing-lead");
   return (
     <main className="dashboard-main digital-room-main">
       <header className="digital-room-header">
