@@ -19,6 +19,9 @@ const departmentAgents = [
 ];
 
 const voiceAgents = departmentAgents;
+const agentAvatarSlugs = new Set([
+  "seo-website-growth", "content-blog", "social-media", "meta-ads", "website-leads-crm", "analytics-reporting",
+]);
 function VoiceRoom({ focusedAgent, onActiveAgent }) {
   const [talkMode, setTalkMode] = useState(false);
   const [listening, setListening] = useState(false);
@@ -82,6 +85,56 @@ function VoiceRoom({ focusedAgent, onActiveAgent }) {
 
   async function sendMessage(agent, message) {
     setBusy(true); busyRef.current = true; setError("");
+    const entryId = `agent-${Date.now()}`;
+    let streamedReply = "";
+    let spokenBuffer = "";
+    const speechQueue = [];
+    let speechActive = false;
+    let streamFinished = false;
+    const finishTurn = () => {
+      if (streamFinished && !speechActive && speechQueue.length === 0) {
+        setSpeaking(false); setBusy(false); busyRef.current = false; resumeListening();
+      }
+    };
+    const speakNext = () => {
+      if (!("speechSynthesis" in window)) { finishTurn(); return; }
+      const phrase = speechQueue.shift();
+      if (!phrase) { speechActive = false; finishTurn(); return; }
+      const isHindi = /[\u0900-\u097f]/.test(phrase);
+      const language = isHindi ? "hi" : "en";
+      const utterance = new SpeechSynthesisUtterance(phrase);
+      const voices = window.speechSynthesis.getVoices();
+      const matchingVoices = voices.filter((voice) => voice.lang.toLowerCase().startsWith(language));
+      const preferred = matchingVoices[voiceAgents.findIndex((item) => item.slug === agent) % Math.max(matchingVoices.length, 1)];
+      if (preferred) utterance.voice = preferred;
+      utterance.lang = preferred?.lang || (isHindi ? "hi-IN" : "en-IN");
+      utterance.rate = 0.96;
+      utterance.onstart = () => setSpeaking(true);
+      utterance.onend = () => { speechActive = false; speakNext(); };
+      utterance.onerror = (event) => {
+        speechActive = false;
+        if (talkModeRef.current && event.error !== "canceled" && event.error !== "interrupted") {
+          setError(isHindi ? "Hindi voice playback is unavailable in this browser. Enable a Hindi speech voice and try again." : "Voice playback failed. Check your browser audio output and try again.");
+        }
+        speakNext();
+      };
+      speechActive = true;
+      window.speechSynthesis.speak(utterance);
+    };
+    const queueSpeech = (text, flush = false) => {
+      if (!("speechSynthesis" in window)) return;
+      spokenBuffer += text;
+      const parts = spokenBuffer.split(/(?<=[.!?।])\s+/u);
+      if (parts.length > 1) {
+        spokenBuffer = parts.pop() || "";
+        speechQueue.push(...parts.map((part) => part.trim()).filter(Boolean));
+      }
+      if (flush && spokenBuffer.trim()) {
+        speechQueue.push(spokenBuffer.trim());
+        spokenBuffer = "";
+      }
+      if (!speechActive && speechQueue.length) speakNext();
+    };
     try {
       const token = window.sessionStorage.getItem("igcsm_access_token");
       if (!token) throw new Error("Please sign in again to talk to your CRM agents.");
@@ -89,31 +142,71 @@ function VoiceRoom({ focusedAgent, onActiveAgent }) {
       const response = await fetch(`${apiBase}/agents/message`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ agent, message, conversationId: conversationId.current }),
+        body: JSON.stringify({ agent, message, conversationId: conversationId.current, stream: true }),
         signal: requestAbort.current.signal,
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error?.message || "The agent could not reply.");
-      setConversation((items) => [...items, { id: `agent-${Date.now()}`, role: "agent", agentSlug: agent, name: result.data.agent || voiceAgents.find((item) => item.slug === agent)?.name || "Agent", text: result.data.reply || "Here is the image you requested.", images: result.data.images || [] }]);
-      if ("speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(result.data.reply || "I created the image. You can see it in our conversation.");
-        const voices = window.speechSynthesis.getVoices();
-        const englishVoices = voices.filter((voice) => /en(-|_)/i.test(voice.lang));
-        const preferred = englishVoices[voiceAgents.findIndex((item) => item.slug === agent) % Math.max(englishVoices.length, 1)];
-        if (preferred) utterance.voice = preferred;
-        utterance.lang = preferred?.lang || "en-IN";
-        utterance.rate = 0.96;
-        utterance.onstart = () => setSpeaking(true);
-        utterance.onend = () => { setSpeaking(false); setBusy(false); busyRef.current = false; resumeListening(); };
-        utterance.onerror = () => { setSpeaking(false); setBusy(false); busyRef.current = false; resumeListening(); };
-        window.speechSynthesis.speak(utterance);
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(result.error?.message || "The agent could not reply.");
+      }
+      const agentName = voiceAgents.find((item) => item.slug === agent)?.name || "Agent";
+      setConversation((items) => [...items, { id: entryId, role: "agent", agentSlug: agent, name: agentName, text: "", images: [] }]);
+
+      if (response.headers.get("content-type")?.includes("text/event-stream") && response.body) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let eventName = "message";
+        let finalData = null;
+        const handleEvent = (block) => {
+          let data = "";
+          for (const line of block.split(/\r?\n/)) {
+            if (line.startsWith("event:")) eventName = line.slice(6).trim();
+            else if (line.startsWith("data:")) data += line.slice(5).trim();
+          }
+          if (!data) return;
+          const payload = JSON.parse(data);
+          if (eventName === "delta" && payload.text) {
+            streamedReply += payload.text;
+            setConversation((items) => items.map((entry) => entry.id === entryId ? { ...entry, text: streamedReply } : entry));
+            queueSpeech(payload.text);
+          } else if (eventName === "done") finalData = payload.data;
+          else if (eventName === "error") throw new Error(payload.message || "The agent could not reply.");
+          eventName = "message";
+        };
+        while (true) {
+          const { value, done } = await reader.read();
+          buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+          const blocks = buffer.split(/\r?\n\r?\n/);
+          buffer = blocks.pop() || "";
+          blocks.forEach(handleEvent);
+          if (done) break;
+        }
+        if (buffer.trim()) handleEvent(buffer);
+        const reply = finalData?.reply || streamedReply || "Here is the image you requested.";
+        if (!streamedReply) {
+          streamedReply = reply;
+          setConversation((items) => items.map((entry) => entry.id === entryId ? { ...entry, text: reply } : entry));
+          queueSpeech(reply);
+        }
+        setConversation((items) => items.map((entry) => entry.id === entryId ? { ...entry, text: reply, images: finalData?.images || [] } : entry));
+        queueSpeech("", true);
+        streamFinished = true;
+        finishTurn();
       } else {
-        setBusy(false); busyRef.current = false;
+        const result = await response.json();
+        const data = result.data;
+        const reply = data.reply || "Here is the image you requested.";
+        streamedReply = reply;
+        setConversation((items) => items.map((entry) => entry.id === entryId ? { ...entry, text: reply, images: data.images || [] } : entry));
+        queueSpeech(reply, true);
+        streamFinished = true;
+        finishTurn();
       }
     } catch (sendError) {
       if (sendError.name !== "AbortError") setError(sendError.message);
-      setBusy(false); busyRef.current = false; resumeListening();
+      streamFinished = true;
+      if (!speechActive && speechQueue.length === 0) finishTurn();
     } finally { requestAbort.current = null; }
   }
 
@@ -151,7 +244,7 @@ function VoiceRoom({ focusedAgent, onActiveAgent }) {
 
   return <section className="rounded-2xl border border-border bg-card p-5 shadow-sm" aria-label="Talk to digital marketing agents">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div><h2 className="font-semibold">{greeting}, talk to your team</h2><p className="mt-1 text-sm text-muted-foreground">Say a specialist’s name, then your request. Example: “SEO, check SGTU Search Console” or “Lead, give me the team update.” Ask any specialist to create an image and it will appear here when returned.</p></div>
+      <div><h2 className="font-semibold">{greeting}, talk to your team</h2><p className="mt-1 text-sm text-muted-foreground">Say a specialist’s name, then your request. The reply appears here as text and is spoken aloud. Example: “SEO, check SGTU Search Console.”</p></div>
       <button type="button" onClick={toggleTalk} className={`inline-flex h-12 items-center gap-2 rounded-full px-5 font-semibold text-white transition ${talkMode ? "animate-pulse bg-red-600" : "bg-emerald-700 hover:bg-emerald-800"}`} aria-pressed={talkMode}>
         {talkMode ? <MicOff size={18} /> : <Mic size={18} />}{talkMode ? "End voice chat" : busy ? "Agent is replying…" : "Start voice chat"}
       </button>
@@ -159,7 +252,7 @@ function VoiceRoom({ focusedAgent, onActiveAgent }) {
     <p className="mt-3 flex items-center gap-2 text-xs text-muted-foreground"><span className={`h-2 w-2 rounded-full ${speaking ? "animate-pulse bg-emerald-500" : listening ? "animate-pulse bg-red-500" : busy ? "animate-pulse bg-amber-500" : "bg-muted-foreground/40"}`} />{speaking ? `${voiceAgents.find((item) => item.slug === activeAgent.current)?.name} is speaking` : listening ? "Listening — say an agent’s name or ask your selected agent" : busy ? "Your agent is thinking" : "Voice chat is off"}</p>
     <div className="mt-4 flex flex-wrap gap-2">{voiceAgents.map((item) => <button key={item.slug} type="button" onClick={() => { activeAgent.current = item.slug; onActiveAgent(item.slug); }} className={`rounded-full border px-3 py-1.5 text-sm ${activeAgent.current === item.slug ? "border-emerald-600 bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100" : "border-border text-muted-foreground"}`}>{item.name}</button>)}</div>
     {transcript && <p className="mt-4 rounded-xl bg-muted p-3 text-sm"><strong>Heard:</strong> {transcript}</p>}
-    {conversation.length > 0 && <div className="mt-4 grid max-h-[28rem] gap-3 overflow-y-auto pr-1" aria-live="polite">{conversation.map((entry) => <article key={entry.id} className={`rounded-xl p-4 text-sm ${entry.role === "agent" ? "border border-emerald-600/20 bg-emerald-50/60 dark:bg-emerald-950/30" : "bg-muted"}`}><p className="mb-1 flex items-center gap-2 font-semibold">{entry.role === "agent" && <><img src={`/agents/${entry.agentSlug}.webp`} alt="" className="size-7 rounded-full border border-border object-cover" onError={(event) => { event.currentTarget.hidden = true; }} /><Volume2 size={15} /></>}{entry.name}</p>{entry.text && <p className="whitespace-pre-wrap leading-relaxed">{entry.text}</p>}{entry.images?.length > 0 && <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">{entry.images.map((src, index) => <a key={`${entry.id}-image-${index}`} href={src} target="_blank" rel="noreferrer" className="overflow-hidden rounded-lg border border-border bg-background"><img src={src} alt={`${entry.name} generated image ${index + 1}`} className="max-h-80 w-full object-contain" loading="lazy" /></a>)}</div>}</article>)}</div>}
+    {conversation.length > 0 && <div className="mt-4 grid max-h-[28rem] gap-3 overflow-y-auto pr-1" aria-live="polite">{conversation.map((entry) => <article key={entry.id} className={`rounded-xl p-4 text-sm ${entry.role === "agent" ? "border border-emerald-600/20 bg-emerald-50/60 dark:bg-emerald-950/30" : "bg-muted"}`}><p className="mb-1 flex items-center gap-2 font-semibold">{entry.role === "agent" && <>{agentAvatarSlugs.has(entry.agentSlug) && <img src={`/agents/${entry.agentSlug}.webp`} alt="" className="size-7 rounded-full border border-border object-cover" onError={(event) => { event.currentTarget.hidden = true; }} />}<Volume2 size={15} /></>}{entry.name}</p>{entry.text && <p className="whitespace-pre-wrap leading-relaxed">{entry.text}</p>}{entry.images?.length > 0 && <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">{entry.images.map((src, index) => <a key={`${entry.id}-image-${index}`} href={src} target="_blank" rel="noreferrer" className="overflow-hidden rounded-lg border border-border bg-background"><img src={src} alt={`${entry.name} generated image ${index + 1}`} className="max-h-80 w-full object-contain" loading="lazy" /></a>)}</div>}</article>)}</div>}
     {error && <p role="alert" className="mt-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
   </section>;
 }
@@ -184,12 +277,12 @@ function AgentTile({ agent, index, selected }) {
       </div>
       <span className="room-agent-avatar" aria-hidden="true">
         <span>{initials(agent.name)}</span>
-        <img
+        {agentAvatarSlugs.has(agent.slug) && <img
           src={`/agents/${agent.slug}.webp`}
           alt=""
           loading="lazy"
           onError={(event) => { event.currentTarget.hidden = true; }}
-        />
+        />}
         <i><AudioLines size={13} /></i>
       </span>
       <span className="room-agent-info">

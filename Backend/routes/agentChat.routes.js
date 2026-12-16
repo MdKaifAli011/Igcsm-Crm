@@ -9,6 +9,7 @@ const schema = z.object({
   agent: z.enum(["digital-marketing-lead", "seo-website-growth", "content-blog", "social-media", "meta-ads", "website-leads-crm", "analytics-reporting"]),
   message: z.string().trim().min(1).max(4000),
   conversationId: z.string().regex(/^[a-zA-Z0-9_-]{8,80}$/),
+  stream: z.boolean().optional(),
 }).strict();
 
 const router = Router();

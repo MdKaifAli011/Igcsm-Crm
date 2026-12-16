@@ -110,7 +110,7 @@ async function invokeImageTool(endpoint, target, prompt, signal) {
   throw new ApiError(504, "Image generation is taking too long. Check the OpenClaw image task and try again.");
 }
 
-export async function sendAgentMessage(userId, { agent, message, conversationId }) {
+export async function sendAgentMessage(userId, { agent, message, conversationId, stream = false }, { onDelta, signal } = {}) {
   const target = agents[agent];
   if (!target) throw new ApiError(400, "Unknown Digital Marketing agent");
   if (!env.OPENCLAW_GATEWAY_CHAT_URL || !env.OPENCLAW_GATEWAY_TOKEN) {
@@ -127,6 +127,8 @@ export async function sendAgentMessage(userId, { agent, message, conversationId 
   }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 240000);
+  const abortFromCaller = () => controller.abort();
+  signal?.addEventListener("abort", abortFromCaller, { once: true });
   try {
     if (looksLikeImageRequest(message)) {
       const endpoint = new URL("/tools/invoke", env.OPENCLAW_GATEWAY_CHAT_URL);
@@ -148,12 +150,55 @@ export async function sendAgentMessage(userId, { agent, message, conversationId 
           { role: "system", content: `You are ${target.name}, a named specialist in the IGCSM Foundation Digital Marketing department. Identify yourself by this name, never as ChatGPT or a generic AI. Answer in a concise, conversational way suitable for being read aloud. Use only tools and data actually available to you; clearly say when a connection or source is unavailable. If the user asks you to create, generate, draw, design, or edit an image, use the image_generate tool when available. Return generated images as image attachments in your final response and include a short caption. Never claim an image was created if no image attachment was produced.${departmentLeadGuidance}` },
           { role: "user", content: message },
         ],
-        stream: false,
+        stream: Boolean(stream && onDelta),
         max_completion_tokens: 1200,
       }),
     });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new ApiError(response.status === 401 || response.status === 403 ? response.status : 502, payload.error?.message || `OpenClaw request failed (${response.status})`);
+    }
+
+    if (stream && onDelta && response.headers.get("content-type")?.includes("text/event-stream")) {
+      if (!response.body) throw new ApiError(502, "OpenClaw opened a stream without a response body");
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let reply = "";
+      let lastPayload = {};
+      const consumeLine = (line) => {
+        if (!line.startsWith("data:")) return;
+        const data = line.slice(5).trim();
+        if (!data || data === "[DONE]") return;
+        let chunk;
+        try { chunk = JSON.parse(data); } catch { return; }
+        lastPayload = chunk;
+        const delta = chunk.choices?.[0]?.delta?.content;
+        const text = typeof delta === "string" ? delta : Array.isArray(delta)
+          ? delta.map((part) => part?.text || "").join("")
+          : "";
+        if (text) {
+          reply += text;
+          onDelta(text);
+        }
+      };
+      while (true) {
+        const { value, done } = await reader.read();
+        buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() || "";
+        lines.forEach(consumeLine);
+        if (done) break;
+      }
+      if (buffer) consumeLine(buffer);
+      const lastMessage = lastPayload.choices?.[0]?.message;
+      const parsed = extractReply(lastMessage || { content: reply }, lastPayload);
+      const result = { reply: parsed.reply || reply, images: parsed.images };
+      if (!result.reply && !result.images.length) throw new ApiError(502, "OpenClaw returned an empty reply");
+      return { agent: target.name, ...result };
+    }
+
     const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new ApiError(response.status === 401 || response.status === 403 ? response.status : 502, payload.error?.message || `OpenClaw request failed (${response.status})`);
     const messageResult = payload.choices?.[0]?.message;
     const result = messageResult ? extractReply(messageResult, payload) : { reply: "", images: [] };
     if (!result.reply && !result.images.length) throw new ApiError(502, "OpenClaw returned an empty reply");
@@ -164,5 +209,6 @@ export async function sendAgentMessage(userId, { agent, message, conversationId 
     throw new ApiError(502, "Could not reach the OpenClaw Gateway. Check its URL and private network access.");
   } finally {
     clearTimeout(timeout);
+    signal?.removeEventListener("abort", abortFromCaller);
   }
 }
