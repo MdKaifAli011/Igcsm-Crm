@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { BriefcaseBusiness, LayoutDashboard, Megaphone } from "lucide-react";
+import { BriefcaseBusiness, LayoutDashboard, Megaphone, PlugZap } from "lucide-react";
 import { NavMain } from "@/components/nav-main";
 import { NavUser } from "@/components/nav-user";
 import {
@@ -25,6 +25,12 @@ const navigationGroups = [
     items: [
       { title: "Digital Marketing", url: "/departments/digital-marketing", icon: <Megaphone size={18} /> },
       { title: "HR", url: "/departments/hr", icon: <BriefcaseBusiness size={18} /> },
+    ],
+  },
+  {
+    title: "Workspace settings",
+    items: [
+      { title: "Integrations", url: "/settings/integrations", icon: <PlugZap size={18} /> },
     ],
   },
 ];

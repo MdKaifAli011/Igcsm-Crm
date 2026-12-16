@@ -11,6 +11,10 @@ const parsed = z.object({
   ADMIN_NAME: z.string().trim().min(2).default("IGCSM Administrator"),
   ADMIN_EMAIL: z.email().default("admin@igcsm.org"),
   ADMIN_PASSWORD: z.string().default(""),
+  GOOGLE_OAUTH_CLIENT_ID: z.string().default(""),
+  GOOGLE_OAUTH_CLIENT_SECRET: z.string().default(""),
+  GOOGLE_OAUTH_REDIRECT_URI: z.string().default(""),
+  GOOGLE_TOKEN_ENCRYPTION_KEY: z.string().default(""),
 }).safeParse(process.env);
 
 if (!parsed.success) {

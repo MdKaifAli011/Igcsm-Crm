@@ -7,6 +7,8 @@ import { env } from "./config/env.js";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
 import authRoutes from "./routes/auth.routes.js";
 import userRoutes from "./routes/user.routes.js";
+import googleIntegrationRoutes from "./routes/googleIntegration.routes.js";
+import openClawMcpRoutes from "./routes/openClawMcp.routes.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -20,6 +22,8 @@ app.use("/api", rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeader
 app.get("/api/health", (req, res) => res.json({ status: "ok" }));
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/users", userRoutes);
+app.use("/api/v1/integrations/google", googleIntegrationRoutes);
+app.use("/api/v1/mcp", openClawMcpRoutes);
 app.use(notFoundHandler);
 app.use(errorHandler);
 
