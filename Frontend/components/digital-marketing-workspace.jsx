@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AudioLines, Bot, Mic, MicOff, MonitorUp, PhoneOff, Video, VideoOff, UsersRound, Volume2 } from "lucide-react";
+import { AudioLines, Bot, Mic, MicOff, PhoneOff, UsersRound, Volume2 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiBase } from "@/lib/api";
 import { digitalMarketingGroups, digitalMarketingLead } from "@/lib/digital-marketing-agents";
@@ -22,7 +22,7 @@ const voiceAgents = departmentAgents;
 const agentAvatarSlugs = new Set([
   "seo-website-growth", "content-blog", "social-media", "meta-ads", "website-leads-crm", "analytics-reporting",
 ]);
-function VoiceRoom({ focusedAgent, onActiveAgent }) {
+function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange, toggleTalkRef }) {
   const [talkMode, setTalkMode] = useState(false);
   const [listening, setListening] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -242,12 +242,13 @@ function VoiceRoom({ focusedAgent, onActiveAgent }) {
     startListening();
   }
 
+  toggleTalkRef.current = toggleTalk;
+  useEffect(() => onTalkModeChange(talkMode), [talkMode, onTalkModeChange]);
+  useEffect(() => onBusyChange(busy), [busy, onBusyChange]);
+
   return <section className="rounded-2xl border border-border bg-card p-5 shadow-sm" aria-label="Talk to digital marketing agents">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h2 className="font-semibold">{greeting}, talk to your team</h2><p className="mt-1 text-sm text-muted-foreground">Say a specialist’s name, then your request. The reply appears here as text and is spoken aloud. Example: “SEO, check SGTU Search Console.”</p></div>
-      <button type="button" onClick={toggleTalk} className={`inline-flex h-12 items-center gap-2 rounded-full px-5 font-semibold text-white transition ${talkMode ? "animate-pulse bg-red-600" : "bg-emerald-700 hover:bg-emerald-800"}`} aria-pressed={talkMode}>
-        {talkMode ? <MicOff size={18} /> : <Mic size={18} />}{talkMode ? "End voice chat" : busy ? "Agent is replying…" : "Start voice chat"}
-      </button>
     </div>
     <p className="mt-3 flex items-center gap-2 text-xs text-muted-foreground"><span className={`h-2 w-2 rounded-full ${speaking ? "animate-pulse bg-emerald-500" : listening ? "animate-pulse bg-red-500" : busy ? "animate-pulse bg-amber-500" : "bg-muted-foreground/40"}`} />{speaking ? `${voiceAgents.find((item) => item.slug === activeAgent.current)?.name} is speaking` : listening ? "Listening — say an agent’s name or ask your selected agent" : busy ? "Your agent is thinking" : "Voice chat is off"}</p>
     <div className="mt-4 flex flex-wrap gap-2">{voiceAgents.map((item) => <button key={item.slug} type="button" onClick={() => { activeAgent.current = item.slug; onActiveAgent(item.slug); }} className={`rounded-full border px-3 py-1.5 text-sm ${activeAgent.current === item.slug ? "border-emerald-600 bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100" : "border-border text-muted-foreground"}`}>{item.name}</button>)}</div>
@@ -293,11 +294,7 @@ function AgentTile({ agent, index, selected }) {
   );
 }
 
-function RoomControls() {
-  const [micOn, setMicOn] = useState(true);
-  const [cameraOn, setCameraOn] = useState(true);
-  const [sharing, setSharing] = useState(false);
-
+function RoomControls({ talkMode, busy, onToggleTalk }) {
   return (
     <footer className="room-controls">
       <div className="room-control-context">
@@ -305,14 +302,8 @@ function RoomControls() {
         <span>Digital Marketing</span>
       </div>
       <div className="room-control-actions" role="group" aria-label="Room controls">
-        <button type="button" className={`room-control-button ${micOn ? "" : "room-control-muted"}`} onClick={() => setMicOn((value) => !value)} aria-label={micOn ? "Mute microphone" : "Turn on microphone"} aria-pressed={!micOn} title={micOn ? "Mute microphone" : "Turn on microphone"}>
-          {micOn ? <Mic size={19} /> : <MicOff size={19} />}
-        </button>
-        <button type="button" className={`room-control-button ${cameraOn ? "" : "room-control-muted"}`} onClick={() => setCameraOn((value) => !value)} aria-label={cameraOn ? "Turn off camera" : "Turn on camera"} aria-pressed={!cameraOn} title={cameraOn ? "Turn off camera" : "Turn on camera"}>
-          {cameraOn ? <Video size={19} /> : <VideoOff size={19} />}
-        </button>
-        <button type="button" className={`room-control-button ${sharing ? "room-control-sharing" : ""}`} onClick={() => setSharing((value) => !value)} aria-label={sharing ? "Stop presenting" : "Present now"} aria-pressed={sharing} title={sharing ? "Stop presenting" : "Present now"}>
-          <MonitorUp size={19} />
+        <button type="button" className={`room-control-button ${talkMode ? "room-control-muted" : ""}`} onClick={onToggleTalk} aria-label={talkMode ? "End voice chat" : "Start voice chat"} aria-pressed={talkMode} title={talkMode ? "End voice chat" : busy ? "Agent is replying" : "Start voice chat"}>
+          {talkMode ? <MicOff size={19} /> : <Mic size={19} />}
         </button>
         <Link href="/dashboard" className="room-leave-button" aria-label="Leave room" title="Leave room">
           <PhoneOff size={19} />
@@ -326,6 +317,9 @@ function RoomControls() {
 
 export function DigitalMarketingWorkspace({ agent = null }) {
   const [activeAgent, setActiveAgent] = useState(voiceAgents.some((item) => item.slug === agent?.slug) ? agent.slug : "digital-marketing-lead");
+  const [talkMode, setTalkMode] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const toggleTalkRef = useRef(null);
   return (
     <main className="dashboard-main digital-room-main">
       <header className="digital-room-header">
@@ -337,7 +331,7 @@ export function DigitalMarketingWorkspace({ agent = null }) {
       </header>
 
       <section className="digital-room" aria-label="Digital Marketing agent meeting room">
-        <VoiceRoom focusedAgent={agent} onActiveAgent={setActiveAgent} />
+        <VoiceRoom focusedAgent={agent} onActiveAgent={setActiveAgent} onTalkModeChange={setTalkMode} onBusyChange={setBusy} toggleTalkRef={toggleTalkRef} />
         <div className="room-stage-heading">
           <div>
             <h2>Department team</h2>
@@ -364,7 +358,7 @@ export function DigitalMarketingWorkspace({ agent = null }) {
           ))}
         </Tabs>
 
-        <RoomControls />
+        <RoomControls talkMode={talkMode} busy={busy} onToggleTalk={() => toggleTalkRef.current?.()} />
       </section>
     </main>
   );
