@@ -6,7 +6,7 @@ import { validate } from "../middleware/validate.js";
 import * as controller from "../controllers/agentChat.controller.js";
 
 const schema = z.object({
-  agent: z.enum(["digital-marketing-lead", "seo-website-growth", "analytics-reporting"]),
+  agent: z.enum(["digital-marketing-lead", "seo-website-growth", "content-blog", "social-media", "meta-ads", "website-leads-crm", "analytics-reporting"]),
   message: z.string().trim().min(1).max(4000),
   conversationId: z.string().regex(/^[a-zA-Z0-9_-]{8,80}$/),
 }).strict();

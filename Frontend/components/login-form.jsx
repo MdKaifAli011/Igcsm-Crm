@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Eye, EyeOff, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { apiBase } from "@/lib/api";
 
 export function LoginForm() {
   const router = useRouter();
@@ -19,7 +20,6 @@ export function LoginForm() {
     const formData = new FormData(event.currentTarget);
 
     try {
-      const apiBase = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4001/api/v1").replace(/\/$/, "");
       const response = await fetch(`${apiBase}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

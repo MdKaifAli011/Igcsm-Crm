@@ -8,8 +8,7 @@ import { AppSidebar } from "@/components/app-sidebar";
 import { DashboardTopbar } from "@/components/dashboard-topbar";
 import { Button } from "@/components/ui/button";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
-
-const apiBase = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4001/api/v1").replace(/\/$/, "");
+import { apiBase } from "@/lib/api";
 
 async function readJson(response) {
   const result = await response.json().catch(() => ({}));
