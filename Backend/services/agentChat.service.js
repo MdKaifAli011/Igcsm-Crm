@@ -67,6 +67,49 @@ function extractReply(message, payload) {
   return { reply: textParts.join("\n").trim(), images: [...images].slice(0, 4) };
 }
 
+function looksLikeImageRequest(message) {
+  return /\b(create|generate|draw|design|make|edit|produce)\b/i.test(message)
+    && /\b(image|picture|photo|illustration|artwork|poster|banner|graphic|thumbnail|logo|visual|ad creative)\b/i.test(message);
+}
+
+async function invokeImageTool(endpoint, target, prompt, signal) {
+  const invoke = async (action, args = {}) => {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      signal,
+      headers: { Authorization: `Bearer ${env.OPENCLAW_GATEWAY_TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ tool: "image_generate", action, args, agentId: target.id, sessionKey: "main" }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || payload.ok === false) {
+      const detail = payload.error?.message || `OpenClaw image tool is unavailable (${response.status})`;
+      throw new ApiError(response.status === 401 || response.status === 403 ? response.status : 503, detail);
+    }
+    return payload.result ?? payload;
+  };
+
+  let result = await invoke("generate", { prompt, count: 1 });
+  let parsed = extractReply(result, result);
+  if (parsed.images.length) return { ...parsed, reply: parsed.reply || "I created the image you requested." };
+
+  const receipt = JSON.stringify(result);
+  const taskId = result?.taskId || result?.task?.id || result?.details?.taskId || receipt.match(/\b(?:taskId|task_id)\b["'\s:=]+([a-z0-9_-]+)/i)?.[1];
+  if (!taskId) throw new ApiError(503, "OpenClaw started no visible image result. Check that an image provider is configured and enabled.");
+
+  const deadline = Date.now() + 220000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    result = await invoke("status");
+    parsed = extractReply(result, result);
+    if (parsed.images.length) return { ...parsed, reply: parsed.reply || "I created the image you requested." };
+    const state = String(result?.status || result?.state || "").toLowerCase();
+    if (["failed", "error", "cancelled", "canceled"].includes(state)) {
+      throw new ApiError(502, result?.error || result?.message || "OpenClaw could not generate the image.");
+    }
+  }
+  throw new ApiError(504, "Image generation is taking too long. Check the OpenClaw image task and try again.");
+}
+
 export async function sendAgentMessage(userId, { agent, message, conversationId }) {
   const target = agents[agent];
   if (!target) throw new ApiError(400, "Unknown Digital Marketing agent");
@@ -85,6 +128,12 @@ export async function sendAgentMessage(userId, { agent, message, conversationId 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 240000);
   try {
+    if (looksLikeImageRequest(message)) {
+      const endpoint = new URL("/tools/invoke", env.OPENCLAW_GATEWAY_CHAT_URL);
+      const result = await invokeImageTool(endpoint, target, message, controller.signal);
+      return { agent: target.name, ...result };
+    }
+
     const departmentLeadGuidance = target.id === "main"
       ? " You coordinate this department: for team-wide or cross-channel updates, delegate to the relevant available specialist agents, compare their findings, and return one prioritized summary. Do not claim a specialist was consulted unless the delegation actually happened."
       : " Stay within your specialist responsibility and give the department lead a concise, source-aware result.";
