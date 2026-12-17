@@ -186,7 +186,22 @@ export async function exchangeTalkOffer(id, userId, offer) {
   const endpoint = new URL(session.offerUrl, gatewayHttpBase());
   const response = await fetch(endpoint, { method: "POST", headers: { Authorization: `Bearer ${session.clientSecret}`, "Content-Type": "application/sdp" }, body: offer, signal: AbortSignal.timeout(30000) });
   const answer = await response.text();
-  if (!response.ok) throw new ApiError(response.status === 401 || response.status === 403 ? 502 : response.status, `OpenClaw WebRTC offer was rejected (${response.status}). Check Gateway Talk auth and the one-time offer session.`);
+  if (!response.ok) {
+    let gatewayMessage = answer;
+    try {
+      const payload = JSON.parse(answer);
+      gatewayMessage = payload?.error?.message || payload?.message || payload?.error || answer;
+    } catch { /* Gateway may return a plain-text proxy/provider error. */ }
+    if (typeof gatewayMessage !== "string") gatewayMessage = JSON.stringify(gatewayMessage);
+    gatewayMessage = gatewayMessage
+      .replace(/Bearer\s+[^\s"']+/gi, "Bearer [redacted]")
+      .replace(/sk-[A-Za-z0-9_-]{12,}/g, "[redacted API key]")
+      .replace(/(token|secret)(\s*[=:]\s*)[^\s,;"']+/gi, "$1$2[redacted]")
+      .slice(0, 240);
+    const details = { upstreamStatus: response.status, gatewayMessage: gatewayMessage || "No error details returned" };
+    const statusCode = response.status === 401 || response.status === 403 ? 502 : response.status;
+    throw new ApiError(statusCode, `OpenClaw WebRTC offer was rejected (${response.status}).`, details);
+  }
   return answer;
 }
 

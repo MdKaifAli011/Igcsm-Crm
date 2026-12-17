@@ -181,7 +181,14 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
         method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/sdp" }, body: pc.localDescription.sdp,
       });
       const answer = await offerResponse.text();
-      if (!offerResponse.ok) throw new Error(`OpenClaw rejected the realtime voice handshake (${offerResponse.status}). Check Talk provider and Gateway auth.`);
+      if (!offerResponse.ok) {
+        let failure = {};
+        try { failure = JSON.parse(answer); } catch { /* Older backend versions return plain text. */ }
+        const details = failure.error?.details;
+        const upstream = details?.upstreamStatus ? `Gateway returned ${details.upstreamStatus}` : `OpenClaw returned ${offerResponse.status}`;
+        const reason = details?.gatewayMessage || failure.error?.message || "Check the OpenClaw Gateway logs for the realtime offer error.";
+        throw new Error(`${upstream}: ${reason}`);
+      }
       await pc.setRemoteDescription({ type: "answer", sdp: answer });
       setTalkMode(true);
       setListening(true);
