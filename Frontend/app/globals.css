@@ -266,6 +266,8 @@ button, input { font: inherit; }
 .room-agent-tile:hover { transform: translateY(-2px); border-color: rgb(117 235 173 / 48%); box-shadow: 0 10px 24px rgb(0 0 0 / 18%); }
 .room-agent-tile:focus-visible { outline: 2px solid #62e695; outline-offset: 2px; }
 .room-agent-tile-selected { border-color: #53d987; box-shadow: inset 0 0 0 1px rgb(83 217 135 / 35%), 0 0 0 3px rgb(83 217 135 / 8%); }
+.room-agent-tile-speaking { border-color: #66f0a2; box-shadow: inset 0 0 0 1px rgb(102 240 162 / 62%), 0 0 0 4px rgb(83 217 135 / 18%), 0 14px 34px rgb(12 195 103 / 22%); animation: room-speaker-glow 1.8s ease-in-out infinite; }
+@keyframes room-speaker-glow { 50% { box-shadow: inset 0 0 0 1px rgb(102 240 162 / 72%), 0 0 0 7px rgb(83 217 135 / 8%), 0 14px 34px rgb(12 195 103 / 30%); } }
 .room-agent-tile-lead { background: linear-gradient(145deg, #15594b, #12372f); }
 .room-agent-tile-top { position: absolute; z-index: 1; top: 10px; right: 10px; left: 10px; display: flex; align-items: center; justify-content: space-between; color: rgb(231 245 240 / 68%); }
 .room-agent-number { color: rgb(231 245 240 / 62%); font-size: 10px; font-weight: 700; letter-spacing: .08em; }
@@ -276,6 +278,7 @@ button, input { font: inherit; }
 .room-agent-avatar > span { display: grid; place-items: center; }
 .room-agent-avatar > img { object-fit: cover; }
 .room-agent-avatar i { position: absolute; right: -3px; bottom: 0; display: grid; width: 21px; height: 21px; place-items: center; border: 2px solid #172c27; border-radius: 50%; background: #24453c; color: #d3ebe0; font-style: normal; }
+.room-agent-avatar i.room-agent-speaking-icon { background: #20c56e; color: #062c1b; box-shadow: 0 0 0 4px rgb(32 197 110 / 20%); }
 .room-agent-info { position: relative; z-index: 1; display: grid; max-width: 100%; gap: 5px; margin-top: 10px; }
 .room-agent-info strong { overflow: hidden; font-size: 12px; font-weight: 650; line-height: 1.35; text-overflow: ellipsis; }
 .room-agent-info small { display: -webkit-box; overflow: hidden; color: rgb(218 236 229 / 66%); font-size: 10px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
@@ -291,6 +294,9 @@ button, input { font: inherit; }
 .room-control-sharing { background: #d9f5e5; color: #075e54; }
 .room-leave-button { display: inline-flex; min-height: 42px; align-items: center; justify-content: center; gap: 8px; border-radius: 999px; background: #d94d56; padding: 0 17px; color: white; font-size: 12px; font-weight: 700; text-decoration: none; transition: background 140ms ease; }
 .room-leave-button:hover { background: #ee5963; }
+.meeting-image-stage { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 16px; }
+.meeting-generated-image { display: grid; gap: 8px; overflow: hidden; border: 1px solid rgb(255 255 255 / 11%); border-radius: 14px; background: rgb(255 255 255 / 5%); padding: 8px; color: rgb(231 245 240 / 78%); font-size: 11px; text-decoration: none; }
+.meeting-generated-image img { width: 100%; max-height: 320px; border-radius: 9px; object-fit: contain; background: rgb(0 0 0 / 12%); }
 
 @media (max-width: 720px) {
   .dashboard-main { padding: 22px 16px 32px !important; }

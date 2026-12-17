@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AudioLines, Bot, Mic, MicOff, PhoneOff, UsersRound, Volume2 } from "lucide-react";
+import { AudioLines, Bot, Mic, MicOff, PhoneOff, UsersRound } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiBase } from "@/lib/api";
 import { digitalMarketingGroups, digitalMarketingLead } from "@/lib/digital-marketing-agents";
@@ -22,12 +22,11 @@ const voiceAgents = departmentAgents;
 const agentAvatarSlugs = new Set([
   "seo-website-growth", "content-blog", "social-media", "meta-ads", "website-leads-crm", "analytics-reporting",
 ]);
-function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange, toggleTalkRef }) {
+function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange, onSpeakingAgentChange, toggleTalkRef }) {
   const [talkMode, setTalkMode] = useState(false);
   const [listening, setListening] = useState(false);
   const [busy, setBusy] = useState(false);
   const [speaking, setSpeaking] = useState(false);
-  const [transcript, setTranscript] = useState("");
   const [conversation, setConversation] = useState([]);
   const [error, setError] = useState("");
   const [greeting, setGreeting] = useState("");
@@ -75,10 +74,8 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
     if (match) activeAgent.current = target;
     onActiveAgent(target);
     if (!message) {
-      setTranscript(`Listening to ${voiceAgents.find((item) => item.slug === target)?.name}. Please say your request.`);
       return;
     }
-    setTranscript(clean);
     setConversation((items) => [...items, { id: `user-${Date.now()}`, role: "user", name: "You", text: message }]);
     void sendMessage(target, message);
   }
@@ -204,7 +201,14 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
         finishTurn();
       }
     } catch (sendError) {
-      if (sendError.name !== "AbortError") setError(sendError.message);
+      if (sendError.name !== "AbortError") {
+        const message = sendError.message || "";
+        setError(/realtime webRTC|unauthori[sz]ed|\b401\b|authentication/i.test(message)
+          ? "Voice connection could not authenticate with OpenClaw. Check Talk sign-in and provider settings, then reconnect."
+          : /microphone|not-allowed/i.test(message)
+            ? "Allow microphone access in your browser, then try again."
+            : "The team could not connect right now. Check your connection and try again.");
+      }
       streamFinished = true;
       if (!speechActive && speechQueue.length === 0) finishTurn();
     } finally { requestAbort.current = null; }
@@ -218,7 +222,6 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
     instance.lang = "en-IN"; instance.interimResults = true; instance.continuous = true;
     instance.onresult = (event) => {
       const text = Array.from(event.results).map((result) => result[0].transcript).join(" ");
-      setTranscript(text);
       if (event.results[event.results.length - 1].isFinal) {
         instance.stop();
         if (!busyRef.current) routeTranscript(text);
@@ -245,15 +248,15 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
   toggleTalkRef.current = toggleTalk;
   useEffect(() => onTalkModeChange(talkMode), [talkMode, onTalkModeChange]);
   useEffect(() => onBusyChange(busy), [busy, onBusyChange]);
+  useEffect(() => onSpeakingAgentChange(speaking ? activeAgent.current : null), [speaking, onSpeakingAgentChange]);
 
   return <section className="rounded-2xl border border-border bg-card p-5 shadow-sm" aria-label="Talk to digital marketing agents">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div><h2 className="font-semibold">{greeting}, talk to your team</h2><p className="mt-1 text-sm text-muted-foreground">Say a specialist’s name, then your request. The reply appears here as text and is spoken aloud. Example: “SEO, check SGTU Search Console.”</p></div>
+      <div><h2 className="font-semibold">{greeting}, talk to your team</h2><p className="mt-1 text-sm text-muted-foreground">Use the meeting mic and say a specialist’s name, then your request. The active speaker is highlighted; generated images appear on the stage.</p></div>
     </div>
     <p className="mt-3 flex items-center gap-2 text-xs text-muted-foreground"><span className={`h-2 w-2 rounded-full ${speaking ? "animate-pulse bg-emerald-500" : listening ? "animate-pulse bg-red-500" : busy ? "animate-pulse bg-amber-500" : "bg-muted-foreground/40"}`} />{speaking ? `${voiceAgents.find((item) => item.slug === activeAgent.current)?.name} is speaking` : listening ? "Listening — say an agent’s name or ask your selected agent" : busy ? "Your agent is thinking" : "Voice chat is off"}</p>
     <div className="mt-4 flex flex-wrap gap-2">{voiceAgents.map((item) => <button key={item.slug} type="button" onClick={() => { activeAgent.current = item.slug; onActiveAgent(item.slug); }} className={`rounded-full border px-3 py-1.5 text-sm ${activeAgent.current === item.slug ? "border-emerald-600 bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100" : "border-border text-muted-foreground"}`}>{item.name}</button>)}</div>
-    {transcript && <p className="mt-4 rounded-xl bg-muted p-3 text-sm"><strong>Heard:</strong> {transcript}</p>}
-    {conversation.length > 0 && <div className="mt-4 grid max-h-[28rem] gap-3 overflow-y-auto pr-1" aria-live="polite">{conversation.map((entry) => <article key={entry.id} className={`rounded-xl p-4 text-sm ${entry.role === "agent" ? "border border-emerald-600/20 bg-emerald-50/60 dark:bg-emerald-950/30" : "bg-muted"}`}><p className="mb-1 flex items-center gap-2 font-semibold">{entry.role === "agent" && <>{agentAvatarSlugs.has(entry.agentSlug) && <img src={`/agents/${entry.agentSlug}.webp`} alt="" className="size-7 rounded-full border border-border object-cover" onError={(event) => { event.currentTarget.hidden = true; }} />}<Volume2 size={15} /></>}{entry.name}</p>{entry.text && <p className="whitespace-pre-wrap leading-relaxed">{entry.text}</p>}{entry.images?.length > 0 && <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">{entry.images.map((src, index) => <a key={`${entry.id}-image-${index}`} href={src} target="_blank" rel="noreferrer" className="overflow-hidden rounded-lg border border-border bg-background"><img src={src} alt={`${entry.name} generated image ${index + 1}`} className="max-h-80 w-full object-contain" loading="lazy" /></a>)}</div>}</article>)}</div>}
+    {conversation.some((entry) => entry.images?.length) && <div className="meeting-image-stage" aria-label="Images generated by the team">{conversation.flatMap((entry) => (entry.images || []).map((src, index) => <a key={`${entry.id}-image-${index}`} href={src} target="_blank" rel="noreferrer" className="meeting-generated-image"><img src={src} alt={`Image generated by ${entry.name}`} loading="lazy" /><span>Generated by {entry.name}</span></a>))}</div>}
     {error && <p role="alert" className="mt-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
   </section>;
 }
@@ -262,14 +265,14 @@ function initials(name) {
   return name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
 }
 
-function AgentTile({ agent, index, selected }) {
+function AgentTile({ agent, index, selected, speaking }) {
   const isLead = agent.number === "01";
   return (
     <Link
       href={`${basePath}/${agent.slug}`}
       aria-current={selected ? "page" : undefined}
       aria-label={`Open ${agent.name} agent room`}
-      className={`room-agent-tile ${isLead ? "room-agent-tile-lead" : ""} ${selected ? "room-agent-tile-selected" : ""}`}
+      className={`room-agent-tile ${isLead ? "room-agent-tile-lead" : ""} ${selected ? "room-agent-tile-selected" : ""} ${speaking ? "room-agent-tile-speaking" : ""}`}
       style={{ "--agent-hue": (index * 41 + 145) % 360 }}
     >
       <div className="room-agent-tile-top">
@@ -284,7 +287,7 @@ function AgentTile({ agent, index, selected }) {
           loading="lazy"
           onError={(event) => { event.currentTarget.hidden = true; }}
         />}
-        <i><AudioLines size={13} /></i>
+        <i className={speaking ? "room-agent-speaking-icon" : ""}><AudioLines size={13} /></i>
       </span>
       <span className="room-agent-info">
         <strong>{agent.name}</strong>
@@ -319,6 +322,7 @@ export function DigitalMarketingWorkspace({ agent = null }) {
   const [activeAgent, setActiveAgent] = useState(voiceAgents.some((item) => item.slug === agent?.slug) ? agent.slug : "digital-marketing-lead");
   const [talkMode, setTalkMode] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [speakingAgent, setSpeakingAgent] = useState(null);
   const toggleTalkRef = useRef(null);
   return (
     <main className="dashboard-main digital-room-main">
@@ -331,7 +335,7 @@ export function DigitalMarketingWorkspace({ agent = null }) {
       </header>
 
       <section className="digital-room" aria-label="Digital Marketing agent meeting room">
-        <VoiceRoom focusedAgent={agent} onActiveAgent={setActiveAgent} onTalkModeChange={setTalkMode} onBusyChange={setBusy} toggleTalkRef={toggleTalkRef} />
+        <VoiceRoom focusedAgent={agent} onActiveAgent={setActiveAgent} onTalkModeChange={setTalkMode} onBusyChange={setBusy} onSpeakingAgentChange={setSpeakingAgent} toggleTalkRef={toggleTalkRef} />
         <div className="room-stage-heading">
           <div>
             <h2>Department team</h2>
@@ -346,13 +350,13 @@ export function DigitalMarketingWorkspace({ agent = null }) {
             {digitalMarketingGroups.map((group) => <TabsTrigger key={group.id} value={group.id}>{group.title}</TabsTrigger>)}
           </TabsList>
           <TabsContent value="all" className="room-agent-grid">
-            {departmentAgents.map((member, index) => <AgentTile key={member.slug} agent={member} index={index} selected={agent?.slug === member.slug || activeAgent === member.slug} />)}
+            {departmentAgents.map((member, index) => <AgentTile key={member.slug} agent={member} index={index} selected={agent?.slug === member.slug || activeAgent === member.slug} speaking={speakingAgent === member.slug} />)}
           </TabsContent>
           {digitalMarketingGroups.map((group) => (
             <TabsContent key={group.id} value={group.id} className="room-agent-grid">
               {group.agents.map((member) => {
                 const index = departmentAgents.findIndex((item) => item.slug === member.slug);
-                return <AgentTile key={member.slug} agent={{ ...member, groupTitle: group.title }} index={index} selected={agent?.slug === member.slug || activeAgent === member.slug} />;
+                return <AgentTile key={member.slug} agent={{ ...member, groupTitle: group.title }} index={index} selected={agent?.slug === member.slug || activeAgent === member.slug} speaking={speakingAgent === member.slug} />;
               })}
             </TabsContent>
           ))}
