@@ -19,9 +19,6 @@ const departmentAgents = [
 ];
 
 const voiceAgents = departmentAgents;
-const agentAvatarSlugs = new Set([
-  "seo-website-growth", "content-blog", "social-media", "meta-ads", "website-leads-crm", "analytics-reporting",
-]);
 function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange, onSpeakingAgentChange, toggleTalkRef }) {
   const [talkMode, setTalkMode] = useState(false);
   const [listening, setListening] = useState(false);
@@ -231,12 +228,6 @@ function AgentTile({ agent, index, selected, speaking }) {
       </div>
       <span className="room-agent-avatar" aria-hidden="true">
         <span>{initials(agent.name)}</span>
-        {agentAvatarSlugs.has(agent.slug) && <img
-          src={`/agents/${agent.slug}.webp`}
-          alt=""
-          loading="lazy"
-          onError={(event) => { event.currentTarget.hidden = true; }}
-        />}
         <i className={speaking ? "room-agent-speaking-icon" : ""}><AudioLines size={13} /></i>
       </span>
       <span className="room-agent-info">
