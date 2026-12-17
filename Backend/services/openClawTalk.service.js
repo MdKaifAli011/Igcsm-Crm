@@ -146,23 +146,33 @@ export async function createTalkSession(userId, { agent }) {
     const result = await connection.request("talk.session.create", {
       mode: "realtime", transport: "gateway-relay", brain: "agent-consult", sessionKey,
     });
-    if (!result.sessionId) {
+    const gatewaySessionId = result.sessionId || result.relaySessionId;
+    if (!gatewaySessionId) {
       throw new ApiError(502, "OpenClaw did not return a Gateway-relay Talk session. Update the Gateway and check its realtime Talk configuration.");
     }
     const id = randomUUID();
-    const session = { id, userId: String(userId), agent, sessionKey, gatewaySessionId: result.sessionId,
+    const gatewaySessionIds = [...new Set([result.sessionId, result.relaySessionId, result.voiceSessionId].filter((value) => typeof value === "string" && value))];
+    const session = { id, userId: String(userId), agent, sessionKey, gatewaySessionId,
+      gatewaySessionIds,
       connection, listeners: new Set(), createdAt: Date.now() };
     sessions.set(id, session);
+    let didWarnAboutEventId = false;
     connection.socket.addEventListener("gateway-event", (event) => {
       const frame = event.detail;
       const payload = frame.payload || {};
       const talkEvent = payload.talkEvent || payload;
-      const eventSessionId = payload.sessionId || payload.relaySessionId || talkEvent.sessionId;
-      if (frame.event === "talk.event" && eventSessionId === session.gatewaySessionId) {
-        for (const listener of session.listeners) listener(payload);
-        const eventType = talkEvent.type || payload.type;
-        if (eventType === "session.closed" || payload.type === "close") closeTalkSession(id, userId).catch(() => {});
+      if (frame.event !== "talk.event") return;
+      const eventSessionIds = [payload.sessionId, payload.relaySessionId, payload.voiceSessionId, talkEvent.sessionId, talkEvent.relaySessionId, talkEvent.voiceSessionId].filter((value) => typeof value === "string" && value);
+      const eventType = talkEvent.type || payload.type || "unknown";
+      if (!eventSessionIds.some((eventId) => session.gatewaySessionIds.includes(eventId))) {
+        if (!didWarnAboutEventId) {
+          didWarnAboutEventId = true;
+          console.warn("OpenClaw Talk event did not match its CRM session", { eventType, receivedSessionIds: eventSessionIds, expectedSessionIds: session.gatewaySessionIds });
+        }
+        return;
       }
+      for (const listener of session.listeners) listener(payload);
+      if (eventType === "session.closed" || payload.type === "close") closeTalkSession(id, userId).catch(() => {});
     });
     return { sessionId: id, agent, ready: true, transport: "gateway-relay" };
   } catch (error) {
