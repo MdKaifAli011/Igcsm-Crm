@@ -26,9 +26,14 @@ function gatewayUrl() {
 }
 
 function gatewayHttpBase() {
-  const url = new URL(env.OPENCLAW_GATEWAY_CHAT_URL);
+  // The broker token returned by talk.client.create belongs to that Gateway.
+  // Prefer a private HTTP route when configured, otherwise use the WSS host.
+  const url = new URL(env.OPENCLAW_GATEWAY_HTTP_URL || env.OPENCLAW_GATEWAY_WS_URL || env.OPENCLAW_GATEWAY_CHAT_URL);
+  if (url.protocol === "wss:") url.protocol = "https:";
+  else if (url.protocol === "ws:") url.protocol = "http:";
   url.pathname = "/";
   url.search = "";
+  url.hash = "";
   return url;
 }
 

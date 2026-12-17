@@ -17,6 +17,7 @@ const parsed = z.object({
   GOOGLE_TOKEN_ENCRYPTION_KEY: z.string().default(""),
   OPENCLAW_GATEWAY_CHAT_URL: z.union([z.url(), z.literal("")]).default(""),
   OPENCLAW_GATEWAY_WS_URL: z.union([z.url(), z.literal("")]).default(""),
+  OPENCLAW_GATEWAY_HTTP_URL: z.union([z.url(), z.literal("")]).default(""),
   OPENCLAW_GATEWAY_TOKEN: z.string().default(""),
 }).safeParse(process.env);
 
