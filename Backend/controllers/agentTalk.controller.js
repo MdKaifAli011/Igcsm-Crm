@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ApiError } from "../utils/ApiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
-import { closeTalkSession, createTalkSession, exchangeTalkOffer, subscribeTalkEvents } from "../services/openClawTalk.service.js";
+import { appendTalkAudio, closeTalkSession, createTalkSession, subscribeTalkEvents } from "../services/openClawTalk.service.js";
 
 const agents = ["digital-marketing-lead", "seo-website-growth", "content-blog", "social-media", "meta-ads", "website-leads-crm", "analytics-reporting"];
 const sessionBody = z.object({ agent: z.enum(agents) }).strict();
@@ -12,10 +12,13 @@ export const createSession = asyncHandler(async (req, res) => {
   res.status(201).json({ data });
 });
 
-export const offer = asyncHandler(async (req, res) => {
-  if (typeof req.body !== "string" || !req.body.startsWith("v=0")) throw new ApiError(400, "A valid WebRTC SDP offer is required");
-  const answer = await exchangeTalkOffer(req.params.sessionId, req.user.id, req.body);
-  res.type("application/sdp").send(answer);
+export const audio = asyncHandler(async (req, res) => {
+  const { audioBase64 } = req.body || {};
+  if (typeof audioBase64 !== "string" || audioBase64.length > 40_000 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(audioBase64)) {
+    throw new ApiError(400, "A valid base64 PCM audio chunk is required");
+  }
+  await appendTalkAudio(req.params.sessionId, req.user.id, audioBase64);
+  res.status(202).json({ data: { accepted: true } });
 });
 
 export async function events(req, res) {

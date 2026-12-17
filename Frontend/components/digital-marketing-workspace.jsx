@@ -19,6 +19,31 @@ const departmentAgents = [
 ];
 
 const voiceAgents = departmentAgents;
+
+function encodePcm16Base64(samples) {
+  const pcm = new Int16Array(samples.length);
+  for (let index = 0; index < samples.length; index += 1) {
+    const sample = Math.max(-1, Math.min(1, samples[index]));
+    pcm[index] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+  }
+  const bytes = new Uint8Array(pcm.buffer);
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function decodePcm16Base64(value) {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  const pcm = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
+  const samples = new Float32Array(pcm.length);
+  for (let index = 0; index < pcm.length; index += 1) samples[index] = pcm[index] / 32768;
+  return samples;
+}
+
 function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange, onSpeakingAgentChange, micMuted, onMicMutedChange, toggleTalkRef }) {
   const [talkMode, setTalkMode] = useState(false);
   const [listening, setListening] = useState(false);
@@ -27,8 +52,16 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
   const [images, setImages] = useState([]);
   const [error, setError] = useState("");
   const [greeting, setGreeting] = useState("");
-  const remoteAudio = useRef(null);
-  const peerConnection = useRef(null);
+  const [captions, setCaptions] = useState([]);
+  const [liveCaption, setLiveCaption] = useState("");
+  const audioContext = useRef(null);
+  const captureNode = useRef(null);
+  const captureSource = useRef(null);
+  const silentGain = useRef(null);
+  const outputCursor = useRef(0);
+  const audioSendQueue = useRef(Promise.resolve());
+  const pendingAudioChunks = useRef(0);
+  const partialText = useRef("");
   const mediaStream = useRef(null);
   const eventAbort = useRef(null);
   const talkSessionId = useRef("");
@@ -49,7 +82,11 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
       talkModeRef.current = false;
       eventAbort.current?.abort();
       mediaStream.current?.getTracks().forEach((track) => track.stop());
-      peerConnection.current?.close();
+      captureNode.current?.port.close();
+      captureNode.current?.disconnect();
+      captureSource.current?.disconnect();
+      silentGain.current?.disconnect();
+      audioContext.current?.close().catch(() => {});
       if (talkSessionId.current) {
         const token = window.sessionStorage.getItem("igcsm_access_token");
         if (token) fetch(`${apiBase}/agents/talk/sessions/${talkSessionId.current}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` }, keepalive: true }).catch(() => {});
@@ -70,9 +107,18 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
     eventAbort.current = null;
     mediaStream.current?.getTracks().forEach((track) => track.stop());
     mediaStream.current = null;
-    peerConnection.current?.close();
-    peerConnection.current = null;
-    if (remoteAudio.current) remoteAudio.current.srcObject = null;
+    captureNode.current?.port.close();
+    captureNode.current?.disconnect();
+    captureNode.current = null;
+    captureSource.current?.disconnect();
+    captureSource.current = null;
+    silentGain.current?.disconnect();
+    silentGain.current = null;
+    const context = audioContext.current;
+    audioContext.current = null;
+    if (context && context.state !== "closed") await context.close().catch(() => {});
+    outputCursor.current = 0;
+    pendingAudioChunks.current = 0;
     const sessionId = talkSessionId.current;
     talkSessionId.current = "";
     const token = window.sessionStorage.getItem("igcsm_access_token");
@@ -89,6 +135,56 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
     return error?.message || fallback;
   }
 
+  function handleTalkEvent(data) {
+    try {
+      const frame = JSON.parse(data);
+      const envelope = frame.payload?.talkEvent ? frame.payload : frame;
+      const talkEvent = envelope.talkEvent || frame.talkEvent || envelope;
+      const eventPayload = talkEvent.payload || envelope.payload || frame.payload || {};
+      const eventType = talkEvent.type || envelope.type || frame.type;
+      const isAudioDelta = ["output.audio.delta", "response.audio.delta", "output_audio.delta"].includes(eventType);
+      if (["output.audio.started", "response.audio.started"].includes(eventType)) setSpeaking(true);
+      if (["output.audio.done", "response.audio.done", "response.done", "turn.ended", "turn.cancelled"].includes(eventType)) setSpeaking(false);
+      const audioBase64 = eventPayload.audioBase64 || eventPayload.audio || (isAudioDelta ? eventPayload.delta : "") || talkEvent.audioBase64 || talkEvent.audio || frame.audioBase64;
+      if (isAudioDelta && typeof audioBase64 === "string") {
+        const samples = decodePcm16Base64(audioBase64);
+        const context = audioContext.current;
+        if (context && samples.length) {
+          const sampleRate = Number(eventPayload.sampleRateHz || eventPayload.sampleRate || talkEvent.sampleRateHz) || 24000;
+          const buffer = context.createBuffer(1, samples.length, sampleRate);
+          buffer.copyToChannel(samples, 0);
+          const source = context.createBufferSource();
+          source.buffer = buffer;
+          source.connect(context.destination);
+          const startAt = Math.max(context.currentTime + 0.025, outputCursor.current);
+          source.start(startAt);
+          outputCursor.current = startAt + buffer.duration;
+          source.onended = () => { if (context.currentTime >= outputCursor.current - 0.04) setSpeaking(false); };
+        }
+      }
+      const isUserTranscriptDelta = ["transcript.delta", "input_audio_transcription.delta", "input.transcription.delta"].includes(eventType);
+      const isAgentTranscriptDelta = ["output.text.delta", "response.text.delta", "response.output_text.delta"].includes(eventType);
+      if (isUserTranscriptDelta || isAgentTranscriptDelta) {
+        const text = eventPayload.text || eventPayload.transcript || eventPayload.delta || "";
+        if (text) { partialText.current += text; setLiveCaption(partialText.current); }
+      }
+      const isUserTranscriptDone = ["transcript.done", "input_audio_transcription.completed", "input.transcription.done"].includes(eventType);
+      const isAgentTranscriptDone = ["output.text.done", "response.text.done", "response.output_text.done"].includes(eventType);
+      if (isUserTranscriptDone || isAgentTranscriptDone) {
+        const text = eventPayload.text || eventPayload.transcript || partialText.current;
+        if (text) setCaptions((current) => [...current, {
+          id: `${talkEvent.id || Date.now()}-${current.length}`,
+          speaker: isUserTranscriptDone ? "You" : voiceAgents.find((item) => item.slug === activeAgent.current)?.name || "Agent",
+          text,
+        }].slice(-8));
+        partialText.current = "";
+        setLiveCaption("");
+      }
+      const items = frame.images || eventPayload.images || talkEvent.images || [];
+      if (Array.isArray(items)) setImages((current) => [...current, ...items.filter((item) => typeof item === "string" && !current.includes(item))]);
+    } catch { /* Ignore non-JSON Talk events. */ }
+  }
+
   async function startTalk() {
     const attempt = ++startAttempt.current;
     setError("");
@@ -96,7 +192,7 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
     try {
       const token = window.sessionStorage.getItem("igcsm_access_token");
       if (!token) throw new Error("Please sign in again to start a voice meeting.");
-      if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) throw new Error("This browser does not support WebRTC voice. Update Chrome and try again.");
+      if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext || !window.AudioWorkletNode) throw new Error("This browser does not support live audio relay. Update Chrome and try again.");
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       if (attempt !== startAttempt.current) { stream.getTracks().forEach((track) => track.stop()); return; }
       mediaStream.current = stream;
@@ -115,22 +211,6 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
       }
       talkSessionId.current = sessionId;
       talkModeRef.current = true;
-
-      const pc = new RTCPeerConnection();
-      peerConnection.current = pc;
-      pc.ontrack = (event) => {
-        const remoteStream = event.streams[0] || new MediaStream([event.track]);
-        if (remoteAudio.current && remoteStream) {
-          remoteAudio.current.srcObject = remoteStream;
-          remoteAudio.current.play().catch(() => setError("Click the microphone button again to allow audio playback."));
-        }
-      };
-      pc.onconnectionstatechange = () => {
-        if (pc.connectionState === "failed" && talkModeRef.current) {
-          setError("The realtime voice connection was interrupted. End the meeting and reconnect.");
-          void stopTalk();
-        }
-      };
       stream.getAudioTracks().forEach((track) => {
         track.addEventListener("ended", () => {
           if (talkModeRef.current) {
@@ -138,58 +218,65 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
             void stopTalk();
           }
         }, { once: true });
-        pc.addTrack(track, stream);
       });
 
       const abort = new AbortController();
       eventAbort.current = abort;
-      fetch(`${apiBase}/agents/talk/sessions/${sessionId}/events`, { headers: { Authorization: `Bearer ${token}` }, signal: abort.signal })
-        .then(async (response) => {
-          if (!response.ok || !response.body) return;
-          const reader = response.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = "";
-          while (talkModeRef.current) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const blocks = buffer.split(/\r?\n\r?\n/);
-            buffer = blocks.pop() || "";
-            for (const block of blocks) {
-              const data = block.split(/\r?\n/).find((line) => line.startsWith("data:"))?.slice(5).trim();
-              if (!data) continue;
-              try {
-                const payload = JSON.parse(data);
-                const eventType = payload.talkEvent?.type || payload.type;
-                if (eventType === "output.audio.started") setSpeaking(true);
-                if (["output.audio.done", "turn.ended", "turn.cancelled"].includes(eventType)) setSpeaking(false);
-                const items = payload.images || payload.talkEvent?.images || [];
-                if (Array.isArray(items)) setImages((current) => [...current, ...items.filter((item) => typeof item === "string" && !current.includes(item))]);
-              } catch { /* Ignore non-JSON Talk events. */ }
-            }
+      const eventResponse = await fetch(`${apiBase}/agents/talk/sessions/${sessionId}/events`, { headers: { Authorization: `Bearer ${token}` }, signal: abort.signal });
+      if (!eventResponse.ok || !eventResponse.body) throw new Error("Could not connect to the voice event stream.");
+      void (async () => {
+        const reader = eventResponse.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (talkModeRef.current) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const blocks = buffer.split(/\r?\n\r?\n/);
+          buffer = blocks.pop() || "";
+          for (const block of blocks) {
+            const data = block.split(/\r?\n/).find((line) => line.startsWith("data:"))?.slice(5).trim();
+            if (data) handleTalkEvent(data);
           }
-        }).catch((eventError) => { if (eventError.name !== "AbortError" && talkModeRef.current) setError("The meeting event connection was lost."); });
+        }
+      })().catch((eventError) => { if (eventError.name !== "AbortError" && talkModeRef.current) setError("The meeting event connection was lost."); });
 
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      if (pc.iceGatheringState !== "complete") await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { pc.removeEventListener("icegatheringstatechange", check); reject(new Error("WebRTC network setup timed out. Check the server firewall and try again.")); }, 12000);
-        const check = () => { if (pc.iceGatheringState === "complete") { clearTimeout(timer); pc.removeEventListener("icegatheringstatechange", check); resolve(); } };
-        pc.addEventListener("icegatheringstatechange", check);
-      });
-      const offerResponse = await fetch(`${apiBase}/agents/talk/sessions/${sessionId}/offer`, {
-        method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/sdp" }, body: pc.localDescription.sdp,
-      });
-      const answer = await offerResponse.text();
-      if (!offerResponse.ok) {
-        let failure = {};
-        try { failure = JSON.parse(answer); } catch { /* Older backend versions return plain text. */ }
-        const details = failure.error?.details;
-        const upstream = details?.upstreamStatus ? `Gateway returned ${details.upstreamStatus}` : `OpenClaw returned ${offerResponse.status}`;
-        const reason = details?.gatewayMessage || failure.error?.message || "Check the OpenClaw Gateway logs for the realtime offer error.";
-        throw new Error(`${upstream}: ${reason}`);
-      }
-      await pc.setRemoteDescription({ type: "answer", sdp: answer });
+      let context;
+      try { context = new AudioContext({ sampleRate: 24000 }); }
+      catch { context = new AudioContext(); }
+      audioContext.current = context;
+      await context.audioWorklet.addModule("/audio-capture-worklet.js");
+      await context.resume();
+      const source = context.createMediaStreamSource(stream);
+      captureSource.current = source;
+      const worklet = new AudioWorkletNode(context, "igcsm-pcm-capture", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: "explicit" });
+      captureNode.current = worklet;
+      const gain = context.createGain();
+      gain.gain.value = 0;
+      silentGain.current = gain;
+      source.connect(worklet);
+      worklet.connect(gain);
+      gain.connect(context.destination);
+      outputCursor.current = context.currentTime + 0.05;
+      audioSendQueue.current = Promise.resolve();
+      pendingAudioChunks.current = 0;
+      worklet.port.onmessage = (message) => {
+        if (!talkModeRef.current || micMutedRef.current) return;
+        if (pendingAudioChunks.current >= 12) return;
+        const samples = new Float32Array(message.data);
+        const audioBase64 = encodePcm16Base64(samples);
+        pendingAudioChunks.current += 1;
+        audioSendQueue.current = audioSendQueue.current.then(async () => {
+          if (!talkModeRef.current) return;
+          const response = await fetch(`${apiBase}/agents/talk/sessions/${sessionId}/audio`, {
+            method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ audioBase64 }),
+          });
+          if (!response.ok) throw new Error("The voice relay could not send microphone audio to OpenClaw.");
+        }).catch((audioError) => {
+          if (talkModeRef.current) { setError(audioError.message || "The voice relay was interrupted."); void stopTalk(); }
+        }).finally(() => { pendingAudioChunks.current = Math.max(0, pendingAudioChunks.current - 1); });
+      };
       setTalkMode(true);
       setListening(true);
       setBusy(false);
@@ -200,7 +287,7 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
         ? "Allow microphone access in your browser, then start the meeting again."
         : ["NotFoundError", "DevicesNotFoundError", "NotReadableError", "TrackStartError"].includes(startError.name)
           ? "No working microphone was found. Connect or select a microphone, then try again."
-        : /webRTC|handshake|401|403/i.test(text)
+        : /relay|handshake|401|403/i.test(text)
           ? text
           : text || "The realtime voice meeting could not start. Check your connection and try again.");
       await stopTalk();
@@ -218,7 +305,6 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
       tracks.forEach((track) => { track.enabled = !nextMuted; });
       micMutedRef.current = nextMuted;
       onMicMutedChange(nextMuted);
-      remoteAudio.current?.play().catch(() => {});
     } else if (busy) void stopTalk();
     else void startTalk();
   }
@@ -229,12 +315,12 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
   useEffect(() => onSpeakingAgentChange(speaking ? activeAgent.current : null), [speaking, onSpeakingAgentChange]);
 
   return <section className="rounded-2xl border border-border bg-card p-5 shadow-sm" aria-label="Talk to digital marketing agents">
-    <audio ref={remoteAudio} autoPlay playsInline className="sr-only" aria-label="OpenClaw realtime voice" />
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h2 className="font-semibold">{greeting}, talk to your team</h2><p className="mt-1 text-sm text-muted-foreground">Join with the meeting mic and speak naturally. The active agent is highlighted; generated images appear here when the agent returns them.</p></div>
     </div>
     <p className="mt-3 flex items-center gap-2 text-xs text-muted-foreground"><span className={`h-2 w-2 rounded-full ${speaking ? "animate-pulse bg-emerald-500" : listening && !micMuted ? "animate-pulse bg-red-500" : busy ? "animate-pulse bg-amber-500" : "bg-muted-foreground/40"}`} />{speaking ? `${voiceAgents.find((item) => item.slug === activeAgent.current)?.name} is speaking` : talkMode && micMuted ? "Microphone muted — click the mic to turn it on" : listening ? "Connected — talk naturally or say a specialist’s name" : busy ? "Connecting to the realtime voice room" : "Voice meeting is off"}</p>
     <div className="mt-4 flex flex-wrap gap-2">{voiceAgents.map((item) => <button key={item.slug} type="button" onClick={() => { activeAgent.current = item.slug; onActiveAgent(item.slug); }} className={`rounded-full border px-3 py-1.5 text-sm ${activeAgent.current === item.slug ? "border-emerald-600 bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100" : "border-border text-muted-foreground"}`}>{item.name}</button>)}</div>
+    {(captions.length > 0 || liveCaption) && <div className="mt-4 max-h-48 space-y-2 overflow-y-auto rounded-xl bg-muted/40 p-3 text-sm" aria-live="polite">{captions.map((caption) => <p key={caption.id}><span className="font-medium">{caption.speaker}: </span>{caption.text}</p>)}{liveCaption && <p className="text-muted-foreground"><span className="font-medium">{speaking ? voiceAgents.find((item) => item.slug === activeAgent.current)?.name || "Agent" : "You"}: </span>{liveCaption}</p>}</div>}
     {images.length > 0 && <div className="meeting-image-stage" aria-label="Images generated by the team">{images.map((src, index) => <a key={`${src}-${index}`} href={src} target="_blank" rel="noreferrer" className="meeting-generated-image"><img src={src} alt={`Image generated by ${voiceAgents.find((item) => item.slug === activeAgent.current)?.name || "the team"}`} loading="lazy" /><span>Generated by {voiceAgents.find((item) => item.slug === activeAgent.current)?.name || "the team"}</span></a>)}</div>}
     {error && <p role="alert" className="mt-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
   </section>;

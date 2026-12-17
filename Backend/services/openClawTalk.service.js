@@ -25,18 +25,6 @@ function gatewayUrl() {
   return url.href;
 }
 
-function gatewayHttpBase() {
-  // The broker token returned by talk.client.create belongs to that Gateway.
-  // Prefer a private HTTP route when configured, otherwise use the WSS host.
-  const url = new URL(env.OPENCLAW_GATEWAY_HTTP_URL || env.OPENCLAW_GATEWAY_WS_URL || env.OPENCLAW_GATEWAY_CHAT_URL);
-  if (url.protocol === "wss:") url.protocol = "https:";
-  else if (url.protocol === "ws:") url.protocol = "http:";
-  url.pathname = "/";
-  url.search = "";
-  url.hash = "";
-  return url;
-}
-
 async function loadIdentity() {
   try { return JSON.parse(await readFile(identityPath, "utf8")); } catch (error) {
     if (error.code !== "ENOENT") throw error;
@@ -155,25 +143,28 @@ export async function createTalkSession(userId, { agent }) {
   const connection = await connectGateway();
   const sessionKey = `agent:${agentIds[agent]}:main`;
   try {
-    const result = await connection.request("talk.client.create", {
-      mode: "realtime", transport: "webrtc", brain: "agent-consult", sessionKey,
-      capabilities: ["gateway-control-v1"],
+    const result = await connection.request("talk.session.create", {
+      mode: "realtime", transport: "gateway-relay", brain: "agent-consult", sessionKey,
     });
-    if (result.clientControl?.owner !== "gateway" || !result.clientSecret || !result.offerUrl || !result.voiceSessionId) {
-      throw new ApiError(502, "OpenClaw did not return a Gateway-controlled WebRTC session. Check the Talk provider and Gateway version.");
+    if (!result.sessionId) {
+      throw new ApiError(502, "OpenClaw did not return a Gateway-relay Talk session. Update the Gateway and check its realtime Talk configuration.");
     }
     const id = randomUUID();
-    const session = { id, userId: String(userId), agent, sessionKey, voiceSessionId: result.voiceSessionId,
-      clientSecret: result.clientSecret, offerUrl: result.offerUrl, connection, listeners: new Set(), createdAt: Date.now() };
+    const session = { id, userId: String(userId), agent, sessionKey, gatewaySessionId: result.sessionId,
+      connection, listeners: new Set(), createdAt: Date.now() };
     sessions.set(id, session);
     connection.socket.addEventListener("gateway-event", (event) => {
       const frame = event.detail;
-      if (frame.event === "talk.event" && frame.payload?.voiceSessionId === session.voiceSessionId) {
-        for (const listener of session.listeners) listener(frame.payload);
-        if (frame.payload.talkEvent?.type === "session.closed") closeTalkSession(id, userId).catch(() => {});
+      const payload = frame.payload || {};
+      const talkEvent = payload.talkEvent || payload;
+      const eventSessionId = payload.sessionId || talkEvent.sessionId;
+      if (frame.event === "talk.event" && eventSessionId === session.gatewaySessionId) {
+        for (const listener of session.listeners) listener(payload);
+        const eventType = talkEvent.type || payload.type;
+        if (eventType === "session.closed") closeTalkSession(id, userId).catch(() => {});
       }
     });
-    return { sessionId: id, voiceSessionId: session.voiceSessionId, agent, ready: true };
+    return { sessionId: id, agent, ready: true, transport: "gateway-relay" };
   } catch (error) {
     connection.socket.close();
     throw error;
@@ -186,28 +177,12 @@ function requireSession(id, userId) {
   return session;
 }
 
-export async function exchangeTalkOffer(id, userId, offer) {
+export async function appendTalkAudio(id, userId, audioBase64) {
   const session = requireSession(id, userId);
-  const endpoint = new URL(session.offerUrl, gatewayHttpBase());
-  const response = await fetch(endpoint, { method: "POST", headers: { Authorization: `Bearer ${session.clientSecret}`, "Content-Type": "application/sdp" }, body: offer, signal: AbortSignal.timeout(30000) });
-  const answer = await response.text();
-  if (!response.ok) {
-    let gatewayMessage = answer;
-    try {
-      const payload = JSON.parse(answer);
-      gatewayMessage = payload?.error?.message || payload?.message || payload?.error || answer;
-    } catch { /* Gateway may return a plain-text proxy/provider error. */ }
-    if (typeof gatewayMessage !== "string") gatewayMessage = JSON.stringify(gatewayMessage);
-    gatewayMessage = gatewayMessage
-      .replace(/Bearer\s+[^\s"']+/gi, "Bearer [redacted]")
-      .replace(/sk-[A-Za-z0-9_-]{12,}/g, "[redacted API key]")
-      .replace(/(token|secret)(\s*[=:]\s*)[^\s,;"']+/gi, "$1$2[redacted]")
-      .slice(0, 240);
-    const details = { upstreamStatus: response.status, gatewayMessage: gatewayMessage || "No error details returned" };
-    const statusCode = response.status === 401 || response.status === 403 ? 502 : response.status;
-    throw new ApiError(statusCode, `OpenClaw WebRTC offer was rejected (${response.status}).`, details);
-  }
-  return answer;
+  return session.connection.request("talk.session.appendAudio", {
+    sessionId: session.gatewaySessionId,
+    audioBase64,
+  });
 }
 
 export function subscribeTalkEvents(id, userId, listener) {
@@ -220,6 +195,6 @@ export async function closeTalkSession(id, userId) {
   const session = sessions.get(id);
   if (!session || session.userId !== String(userId)) return;
   sessions.delete(id);
-  try { await session.connection.request("talk.client.close", { sessionKey: session.sessionKey, voiceSessionId: session.voiceSessionId }); } catch { /* Gateway may already have ended the call */ }
+  try { await session.connection.request("talk.session.close", { sessionId: session.gatewaySessionId }); } catch { /* Gateway may already have ended the call */ }
   session.connection.socket.close();
 }
