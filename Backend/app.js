@@ -10,6 +10,7 @@ import userRoutes from "./routes/user.routes.js";
 import googleIntegrationRoutes from "./routes/googleIntegration.routes.js";
 import openClawMcpRoutes from "./routes/openClawMcp.routes.js";
 import agentChatRoutes from "./routes/agentChat.routes.js";
+import agentTalkRoutes from "./routes/agentTalk.routes.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -26,6 +27,7 @@ app.use("/api/v1/users", userRoutes);
 app.use("/api/v1/integrations/google", googleIntegrationRoutes);
 app.use("/api/v1/mcp", openClawMcpRoutes);
 app.use("/api/v1/agents", agentChatRoutes);
+app.use("/api/v1/agents/talk", agentTalkRoutes);
 app.use(notFoundHandler);
 app.use(errorHandler);
 

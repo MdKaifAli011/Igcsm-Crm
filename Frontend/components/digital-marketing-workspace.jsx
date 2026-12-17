@@ -27,222 +27,171 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
   const [listening, setListening] = useState(false);
   const [busy, setBusy] = useState(false);
   const [speaking, setSpeaking] = useState(false);
-  const [conversation, setConversation] = useState([]);
+  const [images, setImages] = useState([]);
   const [error, setError] = useState("");
   const [greeting, setGreeting] = useState("");
-  const recognition = useRef(null);
-  const requestAbort = useRef(null);
+  const remoteAudio = useRef(null);
+  const peerConnection = useRef(null);
+  const mediaStream = useRef(null);
+  const eventAbort = useRef(null);
+  const talkSessionId = useRef("");
+  const startAttempt = useRef(0);
   const talkModeRef = useRef(false);
-  const busyRef = useRef(false);
-  const restartTimer = useRef(null);
-  const conversationId = useRef("");
   const initialAgent = voiceAgents.some((item) => item.slug === focusedAgent?.slug) ? focusedAgent.slug : "digital-marketing-lead";
   const activeAgent = useRef(initialAgent);
 
   useEffect(() => {
-    conversationId.current ||= globalThis.crypto?.randomUUID?.() || `crm-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const hour = new Date().getHours();
     setGreeting(hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening");
     if (focusedAgent && voiceAgents.some((item) => item.slug === focusedAgent.slug)) activeAgent.current = focusedAgent.slug;
-    return () => { clearTimeout(restartTimer.current); recognition.current?.stop(); requestAbort.current?.abort(); window.speechSynthesis?.cancel(); };
+    return () => {
+      startAttempt.current += 1;
+      talkModeRef.current = false;
+      eventAbort.current?.abort();
+      mediaStream.current?.getTracks().forEach((track) => track.stop());
+      peerConnection.current?.close();
+      if (talkSessionId.current) {
+        const token = window.sessionStorage.getItem("igcsm_access_token");
+        if (token) fetch(`${apiBase}/agents/talk/sessions/${talkSessionId.current}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` }, keepalive: true }).catch(() => {});
+      }
+    };
   }, [focusedAgent]);
 
-  function resumeListening() {
-    if (!talkModeRef.current || busyRef.current || !recognition.current) return;
-    restartTimer.current = setTimeout(() => {
-      try { recognition.current?.start(); setListening(true); } catch { /* browser may still be closing the prior capture */ }
-    }, 350);
+  async function stopTalk() {
+    startAttempt.current += 1;
+    talkModeRef.current = false;
+    setTalkMode(false);
+    setListening(false);
+    setSpeaking(false);
+    setBusy(false);
+    eventAbort.current?.abort();
+    eventAbort.current = null;
+    mediaStream.current?.getTracks().forEach((track) => track.stop());
+    mediaStream.current = null;
+    peerConnection.current?.close();
+    peerConnection.current = null;
+    if (remoteAudio.current) remoteAudio.current.srcObject = null;
+    const sessionId = talkSessionId.current;
+    talkSessionId.current = "";
+    const token = window.sessionStorage.getItem("igcsm_access_token");
+    if (sessionId && token) fetch(`${apiBase}/agents/talk/sessions/${sessionId}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
   }
 
-  function routeTranscript(text) {
-    const clean = text.trim();
-    const spokenNames = {
-      "digital-marketing-lead": ["digital marketing lead", "marketing lead", "lead agent"],
-      "seo-website-growth": ["seo and website growth", "seo & website growth", "seo agent", "seo"],
-      "content-blog": ["content and blog", "content & blog", "content agent", "blog agent"],
-      "social-media": ["social media", "social agent", "socials"],
-      "meta-ads": ["meta ads", "facebook ads", "instagram ads", "meta agent"],
-      "website-leads-crm": ["website leads and crm", "website leads & crm", "crm agent", "website leads"],
-      "analytics-reporting": ["analytics and reporting", "analytics & reporting", "analytics agent", "analytics"],
-    };
-    const normalized = clean.toLowerCase().replace(/\s*&\s*/g, " and ");
-    const match = voiceAgents.find((item) => [item.name.toLowerCase(), ...(spokenNames[item.slug] || [])]
-      .some((spoken) => normalized.includes(spoken.toLowerCase().replace(/\s*&\s*/g, " and "))));
-    const target = match?.slug || activeAgent.current;
-    const matchedName = match && [match.name, ...(spokenNames[match.slug] || [])].find((spoken) => normalized.includes(spoken.toLowerCase().replace(/\s*&\s*/g, " and ")));
-    const message = matchedName ? clean.replace(new RegExp(matchedName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"), "").replace(/^[,\s:.-]+/, "").trim() : clean;
-    if (match) activeAgent.current = target;
-    onActiveAgent(target);
-    if (!message) {
-      return;
+  function readError(result, fallback) {
+    const error = result?.error;
+    const details = error?.details;
+    if (details?.deviceId) {
+      const approval = details.requestId ? ` Run openclaw devices approve ${details.requestId} on the Gateway.` : " Run openclaw devices list on the Gateway and approve the pending CRM device request.";
+      return `OpenClaw is waiting for this CRM server to be paired.${approval}`;
     }
-    setConversation((items) => [...items, { id: `user-${Date.now()}`, role: "user", name: "You", text: message }]);
-    void sendMessage(target, message);
+    return error?.message || fallback;
   }
 
-  async function sendMessage(agent, message) {
-    setBusy(true); busyRef.current = true; setError("");
-    const entryId = `agent-${Date.now()}`;
-    let streamedReply = "";
-    let spokenBuffer = "";
-    const speechQueue = [];
-    let speechActive = false;
-    let streamFinished = false;
-    const finishTurn = () => {
-      if (streamFinished && !speechActive && speechQueue.length === 0) {
-        setSpeaking(false); setBusy(false); busyRef.current = false; resumeListening();
-      }
-    };
-    const speakNext = () => {
-      if (!("speechSynthesis" in window)) { finishTurn(); return; }
-      const phrase = speechQueue.shift();
-      if (!phrase) { speechActive = false; finishTurn(); return; }
-      const isHindi = /[\u0900-\u097f]/.test(phrase);
-      const language = isHindi ? "hi" : "en";
-      const utterance = new SpeechSynthesisUtterance(phrase);
-      const voices = window.speechSynthesis.getVoices();
-      const matchingVoices = voices.filter((voice) => voice.lang.toLowerCase().startsWith(language));
-      const preferred = matchingVoices[voiceAgents.findIndex((item) => item.slug === agent) % Math.max(matchingVoices.length, 1)];
-      if (preferred) utterance.voice = preferred;
-      utterance.lang = preferred?.lang || (isHindi ? "hi-IN" : "en-IN");
-      utterance.rate = 0.96;
-      utterance.onstart = () => setSpeaking(true);
-      utterance.onend = () => { speechActive = false; speakNext(); };
-      utterance.onerror = (event) => {
-        speechActive = false;
-        if (talkModeRef.current && event.error !== "canceled" && event.error !== "interrupted") {
-          setError(isHindi ? "Hindi voice playback is unavailable in this browser. Enable a Hindi speech voice and try again." : "Voice playback failed. Check your browser audio output and try again.");
-        }
-        speakNext();
-      };
-      speechActive = true;
-      window.speechSynthesis.speak(utterance);
-    };
-    const queueSpeech = (text, flush = false) => {
-      if (!("speechSynthesis" in window)) return;
-      spokenBuffer += text;
-      const parts = spokenBuffer.split(/(?<=[.!?।])\s+/u);
-      if (parts.length > 1) {
-        spokenBuffer = parts.pop() || "";
-        speechQueue.push(...parts.map((part) => part.trim()).filter(Boolean));
-      }
-      if (flush && spokenBuffer.trim()) {
-        speechQueue.push(spokenBuffer.trim());
-        spokenBuffer = "";
-      }
-      if (!speechActive && speechQueue.length) speakNext();
-    };
+  async function startTalk() {
+    const attempt = ++startAttempt.current;
+    setError("");
+    setBusy(true);
     try {
       const token = window.sessionStorage.getItem("igcsm_access_token");
-      if (!token) throw new Error("Please sign in again to talk to your CRM agents.");
-      requestAbort.current = new AbortController();
-      const response = await fetch(`${apiBase}/agents/message`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ agent, message, conversationId: conversationId.current, stream: true }),
-        signal: requestAbort.current.signal,
+      if (!token) throw new Error("Please sign in again to start a voice meeting.");
+      if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) throw new Error("This browser does not support WebRTC voice. Update Chrome and try again.");
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      if (attempt !== startAttempt.current) { stream.getTracks().forEach((track) => track.stop()); return; }
+      mediaStream.current = stream;
+
+      const sessionResponse = await fetch(`${apiBase}/agents/talk/sessions`, {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ agent: activeAgent.current }),
       });
-      if (!response.ok) {
-        const result = await response.json().catch(() => ({}));
-        throw new Error(result.error?.message || "The agent could not reply.");
+      const sessionResult = await sessionResponse.json().catch(() => ({}));
+      if (!sessionResponse.ok) throw new Error(readError(sessionResult, "OpenClaw could not start the Talk session."));
+      const sessionId = sessionResult.data?.sessionId;
+      if (!sessionId) throw new Error("OpenClaw did not return a Talk session.");
+      if (attempt !== startAttempt.current) {
+        fetch(`${apiBase}/agents/talk/sessions/${sessionId}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
+        return;
       }
-      const agentName = voiceAgents.find((item) => item.slug === agent)?.name || "Agent";
-      setConversation((items) => [...items, { id: entryId, role: "agent", agentSlug: agent, name: agentName, text: "", images: [] }]);
+      talkSessionId.current = sessionId;
+      talkModeRef.current = true;
 
-      if (response.headers.get("content-type")?.includes("text/event-stream") && response.body) {
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let eventName = "message";
-        let finalData = null;
-        const handleEvent = (block) => {
-          let data = "";
-          for (const line of block.split(/\r?\n/)) {
-            if (line.startsWith("event:")) eventName = line.slice(6).trim();
-            else if (line.startsWith("data:")) data += line.slice(5).trim();
+      const pc = new RTCPeerConnection();
+      peerConnection.current = pc;
+      pc.ontrack = (event) => {
+        const [remoteStream] = event.streams;
+        if (remoteAudio.current && remoteStream) {
+          remoteAudio.current.srcObject = remoteStream;
+          remoteAudio.current.play().catch(() => setError("Click the microphone button again to allow audio playback."));
+        }
+        setSpeaking(true);
+      };
+      pc.onconnectionstatechange = () => {
+        if (["failed", "disconnected"].includes(pc.connectionState) && talkModeRef.current) {
+          setError("The realtime voice connection was interrupted. End the meeting and reconnect.");
+          void stopTalk();
+        }
+      };
+      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+
+      const abort = new AbortController();
+      eventAbort.current = abort;
+      fetch(`${apiBase}/agents/talk/sessions/${sessionId}/events`, { headers: { Authorization: `Bearer ${token}` }, signal: abort.signal })
+        .then(async (response) => {
+          if (!response.ok || !response.body) return;
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          while (talkModeRef.current) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const blocks = buffer.split(/\r?\n\r?\n/);
+            buffer = blocks.pop() || "";
+            for (const block of blocks) {
+              const data = block.split(/\r?\n/).find((line) => line.startsWith("data:"))?.slice(5).trim();
+              if (!data) continue;
+              try {
+                const payload = JSON.parse(data);
+                const eventType = payload.talkEvent?.type || payload.type;
+                if (eventType === "output.audio.started") setSpeaking(true);
+                if (["output.audio.done", "turn.ended", "turn.cancelled"].includes(eventType)) setSpeaking(false);
+                const items = payload.images || payload.talkEvent?.images || [];
+                if (Array.isArray(items)) setImages((current) => [...current, ...items.filter((item) => typeof item === "string" && !current.includes(item))]);
+              } catch { /* Ignore non-JSON Talk events. */ }
+            }
           }
-          if (!data) return;
-          const payload = JSON.parse(data);
-          if (eventName === "delta" && payload.text) {
-            streamedReply += payload.text;
-            setConversation((items) => items.map((entry) => entry.id === entryId ? { ...entry, text: streamedReply } : entry));
-            queueSpeech(payload.text);
-          } else if (eventName === "done") finalData = payload.data;
-          else if (eventName === "error") throw new Error(payload.message || "The agent could not reply.");
-          eventName = "message";
-        };
-        while (true) {
-          const { value, done } = await reader.read();
-          buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
-          const blocks = buffer.split(/\r?\n\r?\n/);
-          buffer = blocks.pop() || "";
-          blocks.forEach(handleEvent);
-          if (done) break;
-        }
-        if (buffer.trim()) handleEvent(buffer);
-        const reply = finalData?.reply || streamedReply || "Here is the image you requested.";
-        if (!streamedReply) {
-          streamedReply = reply;
-          setConversation((items) => items.map((entry) => entry.id === entryId ? { ...entry, text: reply } : entry));
-          queueSpeech(reply);
-        }
-        setConversation((items) => items.map((entry) => entry.id === entryId ? { ...entry, text: reply, images: finalData?.images || [] } : entry));
-        queueSpeech("", true);
-        streamFinished = true;
-        finishTurn();
-      } else {
-        const result = await response.json();
-        const data = result.data;
-        const reply = data.reply || "Here is the image you requested.";
-        streamedReply = reply;
-        setConversation((items) => items.map((entry) => entry.id === entryId ? { ...entry, text: reply, images: data.images || [] } : entry));
-        queueSpeech(reply, true);
-        streamFinished = true;
-        finishTurn();
-      }
-    } catch (sendError) {
-      if (sendError.name !== "AbortError") {
-        const message = sendError.message || "";
-        setError(/realtime webRTC|unauthori[sz]ed|\b401\b|authentication/i.test(message)
-          ? "Voice connection could not authenticate with OpenClaw. Check Talk sign-in and provider settings, then reconnect."
-          : /microphone|not-allowed/i.test(message)
-            ? "Allow microphone access in your browser, then try again."
-            : "The team could not connect right now. Check your connection and try again.");
-      }
-      streamFinished = true;
-      if (!speechActive && speechQueue.length === 0) finishTurn();
-    } finally { requestAbort.current = null; }
-  }
+        }).catch((eventError) => { if (eventError.name !== "AbortError" && talkModeRef.current) setError("The meeting event connection was lost."); });
 
-  function startListening() {
-    setError("");
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) { setError("Voice input needs a browser with speech recognition. Try Chrome."); return; }
-    const instance = recognition.current || new SpeechRecognition();
-    instance.lang = "en-IN"; instance.interimResults = true; instance.continuous = true;
-    instance.onresult = (event) => {
-      const text = Array.from(event.results).map((result) => result[0].transcript).join(" ");
-      if (event.results[event.results.length - 1].isFinal) {
-        instance.stop();
-        if (!busyRef.current) routeTranscript(text);
-      }
-    };
-    instance.onerror = (event) => {
-      setListening(false); talkModeRef.current = false; setTalkMode(false);
-      setError(event.error === "not-allowed" ? "Allow microphone access in your browser to use voice." : `Voice input error: ${event.error}`);
-    };
-    instance.onend = () => { setListening(false); resumeListening(); };
-    recognition.current = instance; talkModeRef.current = true; setTalkMode(true); setListening(true); instance.start();
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      if (pc.iceGatheringState !== "complete") await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { pc.removeEventListener("icegatheringstatechange", check); reject(new Error("WebRTC network setup timed out. Check the server firewall and try again.")); }, 12000);
+        const check = () => { if (pc.iceGatheringState === "complete") { clearTimeout(timer); pc.removeEventListener("icegatheringstatechange", check); resolve(); } };
+        pc.addEventListener("icegatheringstatechange", check);
+      });
+      const offerResponse = await fetch(`${apiBase}/agents/talk/sessions/${sessionId}/offer`, {
+        method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/sdp" }, body: pc.localDescription.sdp,
+      });
+      const answer = await offerResponse.text();
+      if (!offerResponse.ok) throw new Error(`OpenClaw rejected the realtime voice handshake (${offerResponse.status}). Check Talk provider and Gateway auth.`);
+      await pc.setRemoteDescription({ type: "answer", sdp: answer });
+      setTalkMode(true);
+      setListening(true);
+      setBusy(false);
+    } catch (startError) {
+      if (attempt !== startAttempt.current) return;
+      const text = startError.message || "";
+      setError(/microphone|not-allowed|permission/i.test(text)
+        ? "Allow microphone access in your browser, then start the meeting again."
+        : /webRTC|handshake|401|403/i.test(text)
+          ? text
+          : text || "The realtime voice meeting could not start. Check your connection and try again.");
+      await stopTalk();
+    }
   }
 
   function toggleTalk() {
-    if (talkModeRef.current) {
-      talkModeRef.current = false; setTalkMode(false); setListening(false); setSpeaking(false); busyRef.current = false; setBusy(false);
-      requestAbort.current?.abort(); requestAbort.current = null;
-      clearTimeout(restartTimer.current); recognition.current?.stop(); window.speechSynthesis?.cancel();
-      return;
-    }
-    startListening();
+    if (talkModeRef.current || busy) void stopTalk();
+    else void startTalk();
   }
 
   toggleTalkRef.current = toggleTalk;
@@ -251,12 +200,13 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
   useEffect(() => onSpeakingAgentChange(speaking ? activeAgent.current : null), [speaking, onSpeakingAgentChange]);
 
   return <section className="rounded-2xl border border-border bg-card p-5 shadow-sm" aria-label="Talk to digital marketing agents">
+    <audio ref={remoteAudio} autoPlay playsInline className="sr-only" aria-label="OpenClaw realtime voice" />
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div><h2 className="font-semibold">{greeting}, talk to your team</h2><p className="mt-1 text-sm text-muted-foreground">Use the meeting mic and say a specialist’s name, then your request. The active speaker is highlighted; generated images appear on the stage.</p></div>
+      <div><h2 className="font-semibold">{greeting}, talk to your team</h2><p className="mt-1 text-sm text-muted-foreground">Join with the meeting mic and speak naturally. The active agent is highlighted; generated images appear here when the agent returns them.</p></div>
     </div>
-    <p className="mt-3 flex items-center gap-2 text-xs text-muted-foreground"><span className={`h-2 w-2 rounded-full ${speaking ? "animate-pulse bg-emerald-500" : listening ? "animate-pulse bg-red-500" : busy ? "animate-pulse bg-amber-500" : "bg-muted-foreground/40"}`} />{speaking ? `${voiceAgents.find((item) => item.slug === activeAgent.current)?.name} is speaking` : listening ? "Listening — say an agent’s name or ask your selected agent" : busy ? "Your agent is thinking" : "Voice chat is off"}</p>
+    <p className="mt-3 flex items-center gap-2 text-xs text-muted-foreground"><span className={`h-2 w-2 rounded-full ${speaking ? "animate-pulse bg-emerald-500" : listening ? "animate-pulse bg-red-500" : busy ? "animate-pulse bg-amber-500" : "bg-muted-foreground/40"}`} />{speaking ? `${voiceAgents.find((item) => item.slug === activeAgent.current)?.name} is speaking` : listening ? "Connected — talk naturally or say a specialist’s name" : busy ? "Connecting to the realtime voice room" : "Voice meeting is off"}</p>
     <div className="mt-4 flex flex-wrap gap-2">{voiceAgents.map((item) => <button key={item.slug} type="button" onClick={() => { activeAgent.current = item.slug; onActiveAgent(item.slug); }} className={`rounded-full border px-3 py-1.5 text-sm ${activeAgent.current === item.slug ? "border-emerald-600 bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100" : "border-border text-muted-foreground"}`}>{item.name}</button>)}</div>
-    {conversation.some((entry) => entry.images?.length) && <div className="meeting-image-stage" aria-label="Images generated by the team">{conversation.flatMap((entry) => (entry.images || []).map((src, index) => <a key={`${entry.id}-image-${index}`} href={src} target="_blank" rel="noreferrer" className="meeting-generated-image"><img src={src} alt={`Image generated by ${entry.name}`} loading="lazy" /><span>Generated by {entry.name}</span></a>))}</div>}
+    {images.length > 0 && <div className="meeting-image-stage" aria-label="Images generated by the team">{images.map((src, index) => <a key={`${src}-${index}`} href={src} target="_blank" rel="noreferrer" className="meeting-generated-image"><img src={src} alt={`Image generated by ${voiceAgents.find((item) => item.slug === activeAgent.current)?.name || "the team"}`} loading="lazy" /><span>Generated by {voiceAgents.find((item) => item.slug === activeAgent.current)?.name || "the team"}</span></a>)}</div>}
     {error && <p role="alert" className="mt-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
   </section>;
 }
