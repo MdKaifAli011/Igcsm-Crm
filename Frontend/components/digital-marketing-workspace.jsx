@@ -19,7 +19,7 @@ const departmentAgents = [
 ];
 
 const voiceAgents = departmentAgents;
-function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange, onSpeakingAgentChange, toggleTalkRef }) {
+function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange, onSpeakingAgentChange, micMuted, onMicMutedChange, toggleTalkRef }) {
   const [talkMode, setTalkMode] = useState(false);
   const [listening, setListening] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -60,6 +60,7 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
     setTalkMode(false);
     setListening(false);
     setSpeaking(false);
+    onMicMutedChange(false);
     setBusy(false);
     eventAbort.current?.abort();
     eventAbort.current = null;
@@ -114,20 +115,27 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
       const pc = new RTCPeerConnection();
       peerConnection.current = pc;
       pc.ontrack = (event) => {
-        const [remoteStream] = event.streams;
+        const remoteStream = event.streams[0] || new MediaStream([event.track]);
         if (remoteAudio.current && remoteStream) {
           remoteAudio.current.srcObject = remoteStream;
           remoteAudio.current.play().catch(() => setError("Click the microphone button again to allow audio playback."));
         }
-        setSpeaking(true);
       };
       pc.onconnectionstatechange = () => {
-        if (["failed", "disconnected"].includes(pc.connectionState) && talkModeRef.current) {
+        if (pc.connectionState === "failed" && talkModeRef.current) {
           setError("The realtime voice connection was interrupted. End the meeting and reconnect.");
           void stopTalk();
         }
       };
-      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+      stream.getAudioTracks().forEach((track) => {
+        track.addEventListener("ended", () => {
+          if (talkModeRef.current) {
+            setError("Your microphone was disconnected. Reconnect it and start the meeting again.");
+            void stopTalk();
+          }
+        }, { once: true });
+        pc.addTrack(track, stream);
+      });
 
       const abort = new AbortController();
       eventAbort.current = abort;
@@ -177,8 +185,10 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
     } catch (startError) {
       if (attempt !== startAttempt.current) return;
       const text = startError.message || "";
-      setError(/microphone|not-allowed|permission/i.test(text)
+      setError(["NotAllowedError", "PermissionDeniedError"].includes(startError.name) || /microphone|not-allowed|permission/i.test(text)
         ? "Allow microphone access in your browser, then start the meeting again."
+        : ["NotFoundError", "DevicesNotFoundError", "NotReadableError", "TrackStartError"].includes(startError.name)
+          ? "No working microphone was found. Connect or select a microphone, then try again."
         : /webRTC|handshake|401|403/i.test(text)
           ? text
           : text || "The realtime voice meeting could not start. Check your connection and try again.");
@@ -186,12 +196,17 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
     }
   }
 
-  function toggleTalk() {
-    if (talkModeRef.current || busy) void stopTalk();
+  function toggleMicrophone() {
+    if (talkModeRef.current && mediaStream.current) {
+      const nextMuted = !micMuted;
+      mediaStream.current.getAudioTracks().forEach((track) => { track.enabled = !nextMuted; });
+      onMicMutedChange(nextMuted);
+      remoteAudio.current?.play().catch(() => {});
+    } else if (busy) void stopTalk();
     else void startTalk();
   }
 
-  toggleTalkRef.current = toggleTalk;
+  toggleTalkRef.current = toggleMicrophone;
   useEffect(() => onTalkModeChange(talkMode), [talkMode, onTalkModeChange]);
   useEffect(() => onBusyChange(busy), [busy, onBusyChange]);
   useEffect(() => onSpeakingAgentChange(speaking ? activeAgent.current : null), [speaking, onSpeakingAgentChange]);
@@ -238,7 +253,7 @@ function AgentTile({ agent, index, selected, speaking }) {
   );
 }
 
-function RoomControls({ talkMode, busy, onToggleTalk }) {
+function RoomControls({ talkMode, busy, micMuted, onToggleTalk }) {
   return (
     <footer className="room-controls">
       <div className="room-control-context">
@@ -246,8 +261,8 @@ function RoomControls({ talkMode, busy, onToggleTalk }) {
         <span>Digital Marketing</span>
       </div>
       <div className="room-control-actions" role="group" aria-label="Room controls">
-        <button type="button" className={`room-control-button ${talkMode ? "room-control-muted" : ""}`} onClick={onToggleTalk} aria-label={talkMode ? "End voice chat" : "Start voice chat"} aria-pressed={talkMode} title={talkMode ? "End voice chat" : busy ? "Agent is replying" : "Start voice chat"}>
-          {talkMode ? <MicOff size={19} /> : <Mic size={19} />}
+        <button type="button" className={`room-control-button ${talkMode && micMuted ? "room-control-muted" : ""}`} onClick={onToggleTalk} aria-label={talkMode ? (micMuted ? "Turn microphone on" : "Mute microphone") : busy ? "Cancel voice connection" : "Join voice meeting"} aria-pressed={talkMode && !micMuted} title={talkMode ? (micMuted ? "Turn microphone on" : "Mute microphone") : busy ? "Cancel voice connection" : "Join voice meeting"}>
+          {talkMode && micMuted ? <MicOff size={19} /> : <Mic size={19} />}
         </button>
         <Link href="/dashboard" className="room-leave-button" aria-label="Leave room" title="Leave room">
           <PhoneOff size={19} />
@@ -263,6 +278,7 @@ export function DigitalMarketingWorkspace({ agent = null }) {
   const [activeAgent, setActiveAgent] = useState(voiceAgents.some((item) => item.slug === agent?.slug) ? agent.slug : "digital-marketing-lead");
   const [talkMode, setTalkMode] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [micMuted, setMicMuted] = useState(false);
   const [speakingAgent, setSpeakingAgent] = useState(null);
   const toggleTalkRef = useRef(null);
   return (
@@ -276,7 +292,7 @@ export function DigitalMarketingWorkspace({ agent = null }) {
       </header>
 
       <section className="digital-room" aria-label="Digital Marketing agent meeting room">
-        <VoiceRoom focusedAgent={agent} onActiveAgent={setActiveAgent} onTalkModeChange={setTalkMode} onBusyChange={setBusy} onSpeakingAgentChange={setSpeakingAgent} toggleTalkRef={toggleTalkRef} />
+        <VoiceRoom focusedAgent={agent} onActiveAgent={setActiveAgent} onTalkModeChange={setTalkMode} onBusyChange={setBusy} onSpeakingAgentChange={setSpeakingAgent} micMuted={micMuted} onMicMutedChange={setMicMuted} toggleTalkRef={toggleTalkRef} />
         <div className="room-stage-heading">
           <div>
             <h2>Department team</h2>
@@ -303,7 +319,7 @@ export function DigitalMarketingWorkspace({ agent = null }) {
           ))}
         </Tabs>
 
-        <RoomControls talkMode={talkMode} busy={busy} onToggleTalk={() => toggleTalkRef.current?.()} />
+        <RoomControls talkMode={talkMode} busy={busy} micMuted={micMuted} onToggleTalk={() => toggleTalkRef.current?.()} />
       </section>
     </main>
   );
