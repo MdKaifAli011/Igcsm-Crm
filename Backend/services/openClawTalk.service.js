@@ -157,11 +157,11 @@ export async function createTalkSession(userId, { agent }) {
       const frame = event.detail;
       const payload = frame.payload || {};
       const talkEvent = payload.talkEvent || payload;
-      const eventSessionId = payload.sessionId || talkEvent.sessionId;
+      const eventSessionId = payload.sessionId || payload.relaySessionId || talkEvent.sessionId;
       if (frame.event === "talk.event" && eventSessionId === session.gatewaySessionId) {
         for (const listener of session.listeners) listener(payload);
         const eventType = talkEvent.type || payload.type;
-        if (eventType === "session.closed") closeTalkSession(id, userId).catch(() => {});
+        if (eventType === "session.closed" || payload.type === "close") closeTalkSession(id, userId).catch(() => {});
       }
     });
     return { sessionId: id, agent, ready: true, transport: "gateway-relay" };

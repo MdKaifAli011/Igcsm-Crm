@@ -140,11 +140,12 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
       const frame = JSON.parse(data);
       const envelope = frame.payload?.talkEvent ? frame.payload : frame;
       const talkEvent = envelope.talkEvent || frame.talkEvent || envelope;
-      const eventPayload = talkEvent.payload || envelope.payload || frame.payload || {};
+      const eventPayload = talkEvent.payload || envelope.payload || frame.payload || envelope;
       const eventType = talkEvent.type || envelope.type || frame.type;
-      const isAudioDelta = ["output.audio.delta", "response.audio.delta", "output_audio.delta"].includes(eventType);
-      if (["output.audio.started", "response.audio.started"].includes(eventType)) setSpeaking(true);
-      if (["output.audio.done", "response.audio.done", "response.done", "turn.ended", "turn.cancelled"].includes(eventType)) setSpeaking(false);
+      const isAudioDelta = ["audio", "output.audio.delta", "response.audio.delta", "output_audio.delta"].includes(eventType);
+      const isAudioDone = ["audioDone", "output.audio.done", "response.audio.done", "response.done", "turn.ended", "turn.cancelled"].includes(eventType);
+      if (["audio", "output.audio.started", "response.audio.started"].includes(eventType)) setSpeaking(true);
+      if (isAudioDone) setSpeaking(false);
       const audioBase64 = eventPayload.audioBase64 || eventPayload.audio || (isAudioDelta ? eventPayload.delta : "") || talkEvent.audioBase64 || talkEvent.audio || frame.audioBase64;
       if (isAudioDelta && typeof audioBase64 === "string") {
         const samples = decodePcm16Base64(audioBase64);
@@ -179,6 +180,21 @@ function VoiceRoom({ focusedAgent, onActiveAgent, onTalkModeChange, onBusyChange
         }].slice(-8));
         partialText.current = "";
         setLiveCaption("");
+      }
+      if (eventType === "transcript" && typeof eventPayload.text === "string") {
+        const role = eventPayload.role || envelope.role || "assistant";
+        if (eventPayload.final) {
+          setCaptions((current) => [...current, {
+            id: `${talkEvent.id || Date.now()}-${current.length}`,
+            speaker: role === "user" ? "You" : voiceAgents.find((item) => item.slug === activeAgent.current)?.name || "Agent",
+            text: eventPayload.text,
+          }].slice(-8));
+          setLiveCaption("");
+        } else setLiveCaption(eventPayload.text);
+      }
+      if (["error", "session.error", "tool.error"].includes(eventType)) {
+        const message = eventPayload.message || eventPayload.error || envelope.message || "OpenClaw could not complete the voice response.";
+        setError(String(message));
       }
       const items = frame.images || eventPayload.images || talkEvent.images || [];
       if (Array.isArray(items)) setImages((current) => [...current, ...items.filter((item) => typeof item === "string" && !current.includes(item))]);
