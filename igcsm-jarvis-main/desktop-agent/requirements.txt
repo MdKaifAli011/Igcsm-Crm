@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+pyautogui
+pillow
+google-genai
+python-dotenv
+pydantic
